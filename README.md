@@ -9,7 +9,7 @@ desktop and the browser.
 - **Windows**: double-click `interf-gui.exe` — opens the lab in your browser,
   fully offline. Close the console window to stop it.
 - **Web**: open `web/index.html` (single file, WASM core embedded).
-- **CLI**: `interf validate` (77 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
+- **CLI**: `interf validate` (78 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
   `interf ligo [m1] [m2] [distance_Mpc]`.
 
 ## Build
@@ -54,6 +54,7 @@ Requires Rust (https://rustup.rs) once; no crates are downloaded.
 14. *Pulsar tab*: scintillation dynamic spectrum, DM sweep, gating.
 15. *21 cm EoR tab*: foreground wedge vs EoR window.
 16. *VLBI tab*: delay-rate fringe-fit + phase referencing.
+17. *Feathering*: total-power short spacings (Wide field group).
 4. LIGO tab: sweep laser power and watch shot noise vs radiation pressure
    trade off; compare O1 → design → Cosmic Explorer BNS range.
 

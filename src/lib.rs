@@ -93,6 +93,8 @@ pub struct RadioInput {
     pub rfi_level: f64,      // RFI amplitude, Jy (0 = clean spectrum)
     pub rfi_flag: f64,       // 1 = auto-flag (sigma clip) before imaging
     pub rfi_thresh: f64,     // flagging threshold, sigma (MAD-based)
+    pub feather: f64,        // 1 = total-power feathering
+    pub tp_beam: f64,        // single-dish beam FWHM, synthesized beams
 }
 
 impl Default for RadioInput {
@@ -139,6 +141,8 @@ impl Default for RadioInput {
             rfi_level: 0.0,
             rfi_flag: 0.0,
             rfi_thresh: 5.0,
+            feather: 0.0,
+            tp_beam: 8.0,
         }
     }
 }
@@ -1798,7 +1802,45 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
         let y = (by as f64 - M as f64 / 2.0) * dl;
         flux / aproj.sensitivity(x, y, 1.0).max(0.15)
     }).sum();
-    let clean_display: Vec<f64> = if inp.pb_correct > 0.5 {
+    // Total-power feathering: single-dish image (truth blurred by TP
+    // beam) supplies short spacings the interferometer misses.
+    // Fourier combine: F = W*FT[TP] + (1-W)*FT[clean],
+    // W = exp(-2 pi^2 sigma_tp^2 k^2).
+    let mut feather_flux = 0.0;
+    let clean_feathered: Vec<f64> = if inp.feather > 0.5 {
+        let sig_tp = (inp.tp_beam.max(1.0) / dl / 2.3548).max(0.6);
+        let tp = convolve_gauss(&truth, sig_tp);
+        let to_fft = |img: &[f64]| -> Vec<f64> {
+            let mut a = vec![0.0f64; 2 * M * M];
+            for r in 0..M { for c in 0..M {
+                let sr = (r + M / 2) % M; let sc = (c + M / 2) % M;
+                a[2 * (r * M + c)] = img[sr * M + sc];
+            }}
+            fft2(&mut a, false); a
+        };
+        let mut ft_tp = to_fft(&tp);
+        let ft_cl = to_fft(&clean);
+        for r in 0..M { for c in 0..M {
+            let ky = r.min(M - r) as f64 / M as f64;
+            let kx = c.min(M - c) as f64 / M as f64;
+            let w = (-2.0 * PI * PI * sig_tp * sig_tp * (kx * kx + ky * ky)).exp();
+            let i = 2 * (r * M + c);
+            ft_tp[i] = w * ft_tp[i] + (1.0 - w) * ft_cl[i];
+            ft_tp[i + 1] = w * ft_tp[i + 1] + (1.0 - w) * ft_cl[i + 1];
+        }}
+        fft2(&mut ft_tp, true);
+        let mut out = vec![0.0f64; M * M];
+        for r in 0..M { for c in 0..M {
+            let sr = (r + M / 2) % M; let sc = (c + M / 2) % M;
+            out[sr * M + sc] = ft_tp[2 * (r * M + c)] / (M * M) as f64;
+        }}
+        let beam_area = 2.0 * PI * sigma_x * sigma_y;
+        feather_flux = out.iter().sum::<f64>() / beam_area;
+        out
+    } else { clean.clone() };
+    let clean_display: Vec<f64> = if inp.feather > 0.5 {
+        clean_feathered.clone()
+    } else if inp.pb_correct > 0.5 {
         clean.iter().enumerate().map(|(n, &val)| {
             let x = ((n % M) as f64 - M as f64 / 2.0) * dl;
             let y = ((n / M) as f64 - M as f64 / 2.0) * dl;
@@ -1890,6 +1932,8 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     header[67] = facet_err_deg;
     header[68] = flagged_frac;
     header[69] = inp.rfi_level;
+    header[70] = feather_flux;
+    header[71] = if inp.feather > 0.5 { inp.tp_beam } else { 0.0 };
 
     RadioResult {
         header,
@@ -2266,6 +2310,14 @@ pub fn validate() -> Vec<(String, f64, f64, bool)> {
         rfi_flagged.header[16] > 1000.0);
     add("RFI flagged fraction", rfi_flagged.header[68], 0.253,
         rfi_flagged.header[68] > 0.1 && rfi_flagged.header[68] < 0.4);
+    // Feathering: halo flux recovered better with total power.
+    let halo = RadioInput { sky: 5, clean_mode: 1.0, sefd_jy: 0.0,
+        ..Default::default() };
+    let halo_raw = simulate_radio(&halo);
+    let halo_f = simulate_radio(&RadioInput { feather: 1.0, ..halo });
+    add("Feathered halo flux", halo_f.header[70], halo_f.header[15],
+        (halo_f.header[70] - halo_f.header[15]).abs()
+            < (halo_raw.header[14] - halo_raw.header[15]).abs());
     out.extend(vlbi::validate_vlbi());
     out.extend(eor::validate_eor());
     out.extend(pulsar::validate_pulsar());

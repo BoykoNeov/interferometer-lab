@@ -13,7 +13,7 @@
   header{padding:14px 18px 0;display:flex;flex-wrap:wrap;gap:12px;align-items:baseline}
   h1{font-size:20px;margin:0}
   .sub{color:var(--muted);font-size:13px}
-  .tabs{display:flex;gap:8px;padding:12px 18px 0}
+  .tabs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 18px 0}
   .tab{background:var(--panel);color:var(--muted);border:1px solid var(--border);
        border-radius:10px 10px 0 0;padding:9px 16px;cursor:pointer;font-size:14px}
   .tab.on{background:var(--panel2);color:var(--text);border-bottom-color:var(--panel2)}
@@ -343,6 +343,8 @@ makeSliders(document.getElementById("rsliders"), [
   {key:"pbcorr", help:"Divide image by primary beam / mosaic sensitivity (flat-sky).", label:"PB correction (flat-sky)", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"on (divide by PB)":"off (apparent sky)"},
   {key:"moside", help:"Mosaic pointings per side; time splits across pointings.", label:"Mosaic pointings per side", min:1, max:3, step:1, val:1, fmt:v=>fmt(v,0)+"×"+fmt(v,0)},
   {key:"mospacing", help:"Pointing spacing in PB FWHM; 0.5 is the Nyquist rule.",label:"Mosaic spacing", min:0.3, max:1.2, step:0.05, val:0.5, fmt:v=>fmt(v,2)+"× PB FWHM"},
+  {key:"feather", help:"Total-power feathering: single dish supplies short spacings.", label:"TP feathering", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"on":"off"},
+  {key:"tpbeam", help:"Single-dish beam FWHM in synthesized beams.", label:"TP beam", min:2, max:30, step:1, val:8, fmt:v=>fmt(v,0)+" beams"},
   {group:"Polarization", open:false, help:"Stokes Q/U/V, Faraday rotation, leakage."},
   {key:"rm", help:"Foreground rotation measure; EVPA rotates ∝ RM·λ² across channels.",     label:"Faraday RM (foreground)", min:-500, max:500, step:5, val:0, fmt:v=>fmt(v,0)+" rad/m²"},
   {key:"polscale", help:"Scale intrinsic polarization fractions of sky components.",label:"Polarization fraction scale", min:0, max:2, step:0.1, val:1, fmt:v=>fmt(v,1)+"×"},
@@ -495,7 +497,7 @@ function radioArgs(){
     R.robust, R.taper, R.iter, R.gain, R.phase, R.amp,
     Math.pow(10,R.sefd), Math.pow(10,R.bw), R.missing, R.dl, 42,
     R.selfcal, document.getElementById("scamp").checked ? 1 : 0, R.solint,
-    R.msclean, R.nchan, R.bwfrac, R.field, R.wcorr, R.rm, R.polscale, R.leak, R.pb, R.pointing, R.acorr, R.pbcorr, R.moside, R.mospacing, R.iono, R.ionocorr, R.rfi, R.rfiflag, R.rfithresh ];
+    R.msclean, R.nchan, R.bwfrac, R.field, R.wcorr, R.rm, R.polscale, R.leak, R.pb, R.pointing, R.acorr, R.pbcorr, R.moside, R.mospacing, R.iono, R.ionocorr, R.rfi, R.rfiflag, R.rfithresh, R.feather, R.tpbeam ];
 }
 async function runRadio(){
   const token = ++rToken, a = radioArgs();
@@ -504,7 +506,7 @@ async function runRadio(){
   else flat = await apiFlat("/api/radio", {array:a[0],sky:a[1],sep:a[2],hours:a[3],dec:a[4],
     lat:a[5],freq:a[6],base:a[7],robust:a[8],taper:a[9],iter:a[10],gain:a[11],phase:a[12],
     amp:a[13],sefd:a[14],bw:a[15],missing:a[16],dl:a[17],seed:a[18],
-    selfcal:a[19],scamp:a[20],solint:a[21],msclean:a[22],nchan:a[23],bwfrac:a[24],field:a[25],wcorr:a[26],rm:a[27],polscale:a[28],leak:a[29],pb:a[30],pointing:a[31],acorr:a[32],pbcorr:a[33],moside:a[34],mospacing:a[35],iono:a[36],ionocorr:a[37],rfi:a[38],rfiflag:a[39],rfithresh:a[40]});
+    selfcal:a[19],scamp:a[20],solint:a[21],msclean:a[22],nchan:a[23],bwfrac:a[24],field:a[25],wcorr:a[26],rm:a[27],polscale:a[28],leak:a[29],pb:a[30],pointing:a[31],acorr:a[32],pbcorr:a[33],moside:a[34],mospacing:a[35],iono:a[36],ionocorr:a[37],rfi:a[38],rfiflag:a[39],rfithresh:a[40],feather:a[41],tpbeam:a[42]});
   if(token !== rToken) return;
   drawRadio(flat);
 }
@@ -642,6 +644,7 @@ function drawRadio(flat){
     ...(h[61]>1 ? [["Mosaic pointings", fmt(h[61],0), ""],["Sensitivity @ sep/2", fmt(h[62],2), ""]] : []),
     ...(h[64]>1 ? [["Iono phase rms", fmt(h[64],0), "deg"],["Coherence", fmt(h[65],2), ""]] : []),
     ...(h[66]>1.5 ? [["Facet phase err", fmt(h[67],0), "deg"]] : []),
+    ...(h[71]>0.5 ? [["Feathered flux", fmt(h[70],2), "Jy"]] : []),
     ...(h[69]>0.5 ? [["Flagged", fmt(h[68]*100,1), "%"],
       ["Flagging score", fmt(Math.max(0, 300*Math.log10(Math.max(h[16],1)) - 500*h[68] - 400*Math.abs(h[14]/Math.max(h[15],0.01)-1)),0), "pts"]] : []),
     ["Pol fraction @ I peak", fmt(h[52]*100,1), "%"],

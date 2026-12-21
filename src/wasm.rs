@@ -35,6 +35,7 @@ pub extern "C" fn interf_radio(
     pb_beams: f64, pointing_pct: f64, a_correct: f64, pb_correct: f64,
     mosaic_side: f64, mosaic_spacing: f64, iono_deg: f64, iono_correct: f64,
     rfi_level: f64, rfi_flag: f64, rfi_thresh: f64,
+    feather: f64, tp_beam: f64,
 ) -> *const f64 {
     let inp = RadioInput {
         array: array as usize,
@@ -78,6 +79,8 @@ pub extern "C" fn interf_radio(
         rfi_level,
         rfi_flag,
         rfi_thresh,
+        feather,
+        tp_beam,
     };
     store(flatten_radio(&simulate_radio(&inp)))
 }
