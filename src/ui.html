@@ -68,6 +68,7 @@
   <button class="tab on" id="tab-radio">Radio interferometer</button>
   <button class="tab" id="tab-ligo">LIGO / laser interferometer</button>
   <button class="tab" id="tab-pulsar">Pulsar scintillation</button>
+  <button class="tab" id="tab-eor">21 cm EoR</button>
 </div>
 <main>
 
@@ -201,6 +202,27 @@
       <canvas class="wave" id="cv-prof" width="900" height="240"></canvas>
     </div>
     <div class="explain" id="pexplain"></div>
+  </div>
+</div>
+</section>
+<section id="sec-eor" style="display:none">
+<div class="layout">
+  <div class="panel">
+    <h2>Experiment</h2>
+    <div class="btnrow">
+      <button data-epreset="hera" title="HERA-like: z=8, 1000 h, wedge avoidance.">HERA 1000 h</button>
+      <button data-epreset="lofar" title="LOFAR-like: z=9, foreground subtraction.">LOFAR subtract</button>
+      <button data-epreset="ska" title="SKA-Low-like: z=7, 10000 h equivalent.">SKA deep</button>
+    </div>
+    <div id="esliders"></div>
+  </div>
+  <div>
+    <div class="stats" id="estats"></div>
+    <div class="fig"><h3>2-D power spectrum Δ²(k⊥, k∥) [mK², log]</h3>
+      <p>Foregrounds are spectrally smooth, so intrinsically they live at low k<sub>∥</sub> — but the interferometer's chromatic response leaks them up to the horizon line k<sub>∥</sub> = slope·k<sub>⊥</sub>, forming the <b>wedge</b>. The EoR signal hides in the <b>window</b> above it. Avoidance (HERA) vs subtraction (LOFAR) are the two strategies.</p>
+      <canvas class="chart" id="cv-eor" width="900" height="560"></canvas>
+    </div>
+    <div class="explain" id="eexplain"></div>
   </div>
 </div>
 </section>
@@ -859,19 +881,89 @@ function drawPulsar(flat){
     (P.dedisp>0.5 ? `dedispersed, profile peak ${fmt(h[5],2)}.` : `<b>not dedispersed</b>: peak crushed to ${fmt(h[5],2)}. Flip dedispersion on.`) +
     (P.gate>0.5 ? ` <b>Gating</b> keeps ${fmt(h[7]*100,0)}% of phase for ${fmt(h[6],2)}× SNR — why pulsar searches fold and gate, and why interferometers gate on-pulse to image pulsars at all.` : ` Turn gating on for the SNR gain.`);
 }
+
+/* ---------- EoR ---------- */
+const E = {};
+makeSliders(document.getElementById("esliders"), [
+  {group:"Epoch & observation", open:true, help:"Redshift sets frequency and wedge slope."},
+  {key:"z", help:"Observing frequency 1420/(1+z) MHz; wedge steepens with z.", label:"Redshift z", min:5, max:15, step:0.1, val:8, fmt:v=>fmt(v,1)+" ("+fmt(1420/(1+v),0)+" MHz)"},
+  {key:"ehours", help:"Integration time; thermal noise falls as 1/t in power.", label:"Integration", min:1, max:4.3, step:0.01, val:3, fmt:v=>fmt(Math.pow(10,v),0)+" h"},
+  {key:"ebw", help:"Bandwidth sets k-parallel depth (model fixed 10 MHz window).", label:"Bandwidth", min:4, max:40, step:1, val:10, fmt:v=>fmt(v,0)+" MHz"},
+  {group:"Foregrounds & signal", open:true, help:"Wedge leakage, buffer, subtraction, EoR amplitude."},
+  {key:"fg", help:"Foreground power scale; 10^5 times the EoR signal.", label:"Foreground level", min:0.1, max:5, step:0.1, val:1, fmt:v=>fmt(v,1)+"×"},
+  {key:"buffer", help:"Safety buffer above horizon line before trusting window.", label:"Wedge buffer", min:0, max:0.5, step:0.02, val:0.1, fmt:v=>fmt(v,2)+" h/Mpc"},
+  {key:"subtract", help:"Foreground subtraction: residual 10^-4, risks signal loss.", label:"FG subtraction", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"on":"avoidance"},
+  {key:"amp", help:"EoR Delta^2 at k=0.2 h/Mpc; models predict ~1-30 mK^2.", label:"EoR amplitude", min:1, max:50, step:1, val:10, fmt:v=>fmt(v,0)+" mK²"},
+], E, () => scheduleEor());
+const EPRESETS = {hera:{z:8,ehours:3,subtract:0}, lofar:{z:9,ehours:3,subtract:1},
+  ska:{z:7,ehours:4,subtract:0}};
+document.querySelectorAll("[data-epreset]").forEach(b => b.addEventListener("click", () => {
+  const p = EPRESETS[b.dataset.epreset];
+  setSlider(E,"z",p.z); setSlider(E,"ehours",p.ehours);
+  setSlider(E,"subtract",p.subtract); scheduleEor();
+}));
+let eTimer = null, eToken = 0;
+function scheduleEor(){ clearTimeout(eTimer); eTimer = setTimeout(runEor, 90); }
+async function runEor(){
+  const token = ++eToken;
+  const a = [E.z, E.ebw, Math.pow(10,E.ehours), E.fg, E.buffer, E.subtract, E.amp];
+  let flat;
+  if(wasm) flat = wasmFlat("interf_eor", a);
+  else flat = await apiFlat("/api/eor", {z:a[0],bw:a[1],hours:a[2],fg:a[3],buffer:a[4],subtract:a[5],amp:a[6]});
+  if(token !== eToken) return;
+  drawEor(flat);
+}
+function drawEor(flat){
+  const h = flat.slice(0,32), NK = h[6]|0, grid = flat.slice(32, 32+NK*NK);
+  document.getElementById("estats").innerHTML = [
+    ["Frequency", fmt(h[1],0), "MHz"], ["Wedge slope", fmt(h[0],2), ""],
+    ["Window fraction", fmt(h[2]*100,0), "%"], ["Wedge fraction", fmt(h[3]*100,0), "%"],
+    ["Window SNR", fmt(h[4],1), "σ"], ["Thermal noise", fmt(h[5],2), "mK²"],
+  ].map(([k,v,u])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join("");
+  const cv = document.getElementById("cv-eor"), ctx = cv.getContext("2d");
+  const cw = cv.width/NK, chh = cv.height/NK;
+  for(let j=0;j<NK;j++) for(let i=0;i<NK;i++){
+    const v = Math.max(0, Math.min((grid[j*NK+i]+1)/7, 1));
+    ctx.fillStyle = `rgb(${20+v*235|0},${30+v*v*180|0},${80*(1-v)+30|0})`;
+    ctx.fillRect(i*cw, cv.height-(j+1)*chh, cw+1, chh+1);
+  }
+  // horizon line kpar = slope*kperp (+buffer)
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath();
+  for(let i=0;i<NK;i++){
+    const kp = 0.01*Math.pow(100, i/(NK-1));
+    const kl = h[0]*kp + E.buffer;
+    const j = Math.log(kl/0.01)/Math.log(200)*(NK-1);
+    const x = i*cw, y = cv.height - j*chh;
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  }
+  ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.font = "14px sans-serif";
+  ctx.fillText("EoR window", cv.width*0.55, 24);
+  ctx.fillText("foreground wedge", cv.width*0.55, cv.height-14);
+  ctx.fillText("k⊥ → 0.01–1 h/Mpc", 10, cv.height-14);
+  ctx.fillText("k∥ 0.01–2", 10, 24);
+  document.getElementById("eexplain").innerHTML =
+    `<b>Wedge:</b> horizon slope ${fmt(h[0],2)} at z=${fmt(h[7],1)} — foregrounds (10⁵× the signal) leak below the white line, leaving ${fmt(h[2]*100,0)}% of the plane as window. ` +
+    (E.subtract>0.5
+      ? `<b>Subtraction</b> suppresses foregrounds 10⁴× everywhere, opening the wedge — at the risk of subtracting signal with it (LOFAR's path).`
+      : `<b>Avoidance</b>: trust only the window (HERA's path). Window SNR ${fmt(h[4],1)}σ at ${fmt(Math.pow(10,E.ehours),0)} h; noise power falls as 1/t, so depth is bought with hundreds of hours.`);
+}
 /* ---------- tabs / boot ---------- */
-const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar");
+const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor");
 function showTab(which){
   tabR.classList.toggle("on", which==="radio");
   tabL.classList.toggle("on", which==="ligo");
   tabP.classList.toggle("on", which==="pulsar");
+  tabE.classList.toggle("on", which==="eor");
   document.getElementById("sec-radio").style.display = which==="radio"?"":"none";
   document.getElementById("sec-ligo").style.display = which==="ligo"?"":"none";
   document.getElementById("sec-pulsar").style.display = which==="pulsar"?"":"none";
+  document.getElementById("sec-eor").style.display = which==="eor"?"":"none";
 }
 tabR.addEventListener("click", () => { showTab("radio"); scheduleRadio(); });
 tabL.addEventListener("click", () => { showTab("ligo"); scheduleLigo(); });
 tabP.addEventListener("click", () => { showTab("pulsar"); schedulePulsar(); });
+tabE.addEventListener("click", () => { showTab("eor"); scheduleEor(); });
 loadWasm().then(() => { runRadio(); });
 </script>
 </body>

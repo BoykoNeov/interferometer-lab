@@ -9,7 +9,7 @@ desktop and the browser.
 - **Windows**: double-click `interf-gui.exe` — opens the lab in your browser,
   fully offline. Close the console window to stop it.
 - **Web**: open `web/index.html` (single file, WASM core embedded).
-- **CLI**: `interf validate` (66 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
+- **CLI**: `interf validate` (71 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
   `interf ligo [m1] [m2] [distance_Mpc]`.
 
 ## Build
@@ -52,6 +52,7 @@ Requires Rust (https://rustup.rs) once; no crates are downloaded.
 12. *Facet calibration*: estimate the ionospheric screen from data.
 13. *RFI flagging game*: tune the flagger threshold, maximize score.
 14. *Pulsar tab*: scintillation dynamic spectrum, DM sweep, gating.
+15. *21 cm EoR tab*: foreground wedge vs EoR window.
 4. LIGO tab: sweep laser power and watch shot noise vs radiation pressure
    trade off; compare O1 → design → Cosmic Explorer BNS range.
 

@@ -130,6 +130,10 @@ Högbom CLEAN → restored image + residual.
   screen flux 1.93 dyn 316. Estimated phases are effective phases
   fitting the smeared model, not the true screen (baseline phase
   error vs truth ~66 deg) — flux recovery is the honest metric.
+- **21 cm EoR tab**: 2-D power spectrum, horizon wedge slope
+  D_M H(z)/(c(1+z)) (3.4 at z=8), foreground leakage exp decay
+  above horizon, EoR window + buffer, thermal noise ~1/t,
+  optional subtraction residual 1e-4.
 - **Pulsar tab**: thin-screen scintillation dynamic spectrum
   (96x64), dnu_d = 8 MHz (nu/1.4)^4.4 (30/DM)^2, tau_d = 30 min
   (nu/1.4)^1.2 (30/DM); Gaussian field, exponential correlation,
@@ -211,7 +215,7 @@ Waveform: Newtonian chirp, merger at t = 0.
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 66/66)
+## Validation anchors (`interf validate`, 71/71)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux
