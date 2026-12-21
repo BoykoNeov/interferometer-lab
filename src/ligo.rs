@@ -37,6 +37,8 @@ pub struct LigoInput {
     pub omega_log10: f64,   // stochastic background Omega_GW at 25 Hz
     pub stoch_years: f64,   // cross-correlation integration, years
     pub stoch_pair: f64,    // 0 HL, 1 HV, 2 LV, 3 colocated
+    pub mf_ratio: f64,      // template/injected chirp mass ratio
+    pub mf_inject: f64,     // 1 = inject signal, 0 = noise only
 }
 
 impl Default for LigoInput {
@@ -62,6 +64,8 @@ impl Default for LigoInput {
             omega_log10: -8.0,
             stoch_years: 1.0,
             stoch_pair: 0.0,
+            mf_ratio: 1.0,
+            mf_inject: 1.0,
         }
     }
 }
@@ -277,6 +281,65 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     header[40] = stoch_snr;
     header[41] = omega / stoch_snr.max(1e-12); // Omega at SNR=1
     header[42] = gamma0;
+    // Matched-filter search: inject chirp into coloured noise in
+    // frequency domain, filter with template of chirp mass
+    // mf_ratio * Mc_inj, maximize over arrival-time shifts.
+    {
+        let mc_inj = chirp_mass(inp.m1, inp.m2);
+        let mc_tmpl = mc_inj * inp.mf_ratio.clamp(0.5, 2.0);
+        let f_hi = f_isco(inp.m1 + inp.m2).min(1000.0);
+        let nf = 400usize;
+        let amp_of = |mc_msun: f64| {
+            (5.0f64 / 24.0).sqrt() * PI.powf(-2.0 / 3.0)
+                * (G * mc_msun * MSUN / C.powi(3)).powf(5.0 / 6.0)
+                * (C / (inp.distance_mpc.max(0.1) * MPC))
+        };
+        let psi = |f: f64, mc_msun: f64| {
+            -0.75 * (PI * G * mc_msun * MSUN * f / C.powi(3)).powf(-5.0 / 3.0)
+        };
+        let mut rng = crate::Rng::new(20261221);
+        let mut data: Vec<(f64, f64, f64, f64, f64)> = Vec::new(); // f,df,psd,dre,dim
+        let mut prev_f = 10.0f64;
+        for i in 0..nf {
+            let f = 10.0 * (f_hi / 10.0).powf(i as f64 / (nf - 1) as f64);
+            let df = if i == 0 { f * 0.01 } else { f - prev_f };
+            prev_f = f;
+            let psd = asd_components(f, inp)[0].powi(2);
+            let sig = (psd * df / 8.0).sqrt();
+            let (mut dre, mut dim) = (rng.gauss() * sig, rng.gauss() * sig);
+            if inp.mf_inject > 0.5 {
+                let a = amp_of(mc_inj) * f.powf(-7.0 / 6.0);
+                let ph = psi(f, mc_inj);
+                dre += a * ph.cos();
+                dim += a * ph.sin();
+            }
+            data.push((f, df, psd, dre, dim));
+        }
+        let mut norm = 0.0;
+        for &(f, df, psd, _, _) in &data {
+            let a = amp_of(mc_tmpl) * f.powf(-7.0 / 6.0);
+            norm += a * a / psd * df;
+        }
+        let denom = (4.0 * norm).sqrt();
+        let mut best = 0.0f64;
+        for k in 0..81 {
+            let dt = (k as f64 - 40.0) * 0.002; // +-80 ms
+            let (mut sr, mut si) = (0.0, 0.0);
+            for &(f, df, psd, dre, dim) in &data {
+                let a = amp_of(mc_tmpl) * f.powf(-7.0 / 6.0);
+                let ph = psi(f, mc_tmpl) + 2.0 * PI * f * dt;
+                // d * conj(h): h = a exp(i ph)
+                sr += (dre * ph.cos() + dim * ph.sin()) * a / psd * df;
+                si += (dim * ph.cos() - dre * ph.sin()) * a / psd * df;
+            }
+            let rho = 4.0 * (sr * sr + si * si).sqrt() / denom;
+            best = best.max(rho);
+        }
+        header[43] = best;                       // recovered SNR
+        header[44] = snr(inp, inp.m1, inp.m2, inp.distance_mpc); // analytic
+        header[45] = best / header[44].max(1e-9); // recovery fraction
+        header[46] = (2.0 * (81.0f64).ln()).sqrt(); // noise-only max approx
+    }
 
     LigoResult { header, asd, wave, sky_grid: net.5 }
 }
@@ -560,6 +623,20 @@ pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {
     add("Stochastic SNR Omega=1e-8 HL 1yr", st.header[40], 1.0,
         (0.1..20.0).contains(&st.header[40]));
     let st4 = simulate_ligo(&LigoInput { stoch_years: 4.0, ..d.clone() });
+    // Matched filter: exact template recovers analytic SNR;
+    // 10% chirp-mass mismatch loses most of it.
+    let mf = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4,
+        distance_mpc: 100.0, ..d.clone() });
+    add("Matched-filter recovery fraction", mf.header[45], 1.0,
+        (0.75..1.3).contains(&mf.header[45]));
+    let mf_bad = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4,
+        distance_mpc: 100.0, mf_ratio: 1.1, ..d.clone() });
+    add("Mismatch 10% recovery", mf_bad.header[45], 0.3,
+        mf_bad.header[45] < 0.7 * mf.header[45]);
+    let mf_noise = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4,
+        distance_mpc: 100.0, mf_inject: 0.0, ..d.clone() });
+    add("Noise-only max SNR", mf_noise.header[43], 3.0,
+        mf_noise.header[43] < 6.0);
     add("Stochastic SNR sqrt(T) scaling",
         st4.header[40] / st.header[40], 2.0,
         (st4.header[40] / st.header[40] - 2.0).abs() < 0.05);

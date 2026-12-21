@@ -384,6 +384,9 @@ makeSliders(document.getElementById("lsliders"), [
   {key:"omega", help:"Omega_GW at 25 Hz; current limits ~1e-9, astrophysical ~1e-9.", label:"Ω_GW (log10)", min:-11, max:-6, step:0.1, val:-8, fmt:v=>"10^"+fmt(v,1)},
   {key:"stochy", help:"Cross-correlation integration time.", label:"Integration", min:0.1, max:10, step:0.1, val:1, fmt:v=>fmt(v,1)+" yr"},
   {key:"pair", help:"Detector pair: overlap reduction gamma(f) differs; colocated = 1.", label:"Pair", min:0, max:3, step:1, val:0, fmt:v=>["H–L","H–V","L–V","colocated"][v|0]},
+  {group:"Matched-filter search game", open:false, help:"Inject the binary into coloured noise and search with a template. Tune template chirp mass to recover the SNR."},
+  {key:"mfratio", help:"Template/injected chirp mass. 1.00 exact; 1.10 loses most SNR.", label:"Template Mc ratio", min:0.8, max:1.2, step:0.005, val:1, fmt:v=>fmt(v,3)},
+  {key:"mfinject", help:"Off = noise only: see the false-alarm floor.", label:"Inject signal", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"on":"noise only"},
 ], L, () => scheduleLigo());
 
 /* ---------- radio ---------- */
@@ -727,11 +730,11 @@ async function runLigo(){
   const token = ++lToken;
   const a = [Math.pow(10,L.arm), Math.pow(10,L.power), L.mass, L.temp,
              Math.pow(10,L.coat), Math.pow(10,L.seis), L.m1, L.m2, Math.pow(10,L.dist),
-             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota, L.omega, L.stochy, L.pair];
+             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota, L.omega, L.stochy, L.pair, L.mfratio, L.mfinject];
   let flat;
   if(wasm) flat = wasmFlat("interf_ligo", a);
   else flat = await apiFlat("/api/ligo", {arm:a[0],power:a[1],mass:a[2],temp:a[3],
-    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16],omega:a[17],stochy:a[18],pair:a[19]});
+    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16],omega:a[17],stochy:a[18],pair:a[19],mfratio:a[20],mfinject:a[21]});
   if(token !== lToken) return;
   drawLigo(flat);
 }
@@ -831,6 +834,8 @@ function drawLigo(flat){
     ["Network SNR", fmt(h[26],1), fmt(h[25],0)+" detectors"],
     ["Stochastic SNR", fmt(h[40],2), "σ"],
     ["Ω at SNR=1", h[41].toExponential(1), ""],
+    ["MF recovered SNR", fmt(h[43],1), "σ"],
+    ["MF recovery", fmt(h[45]*100,0), "%"],
     ["90% sky area", h[27] > 5000 ? "ring" : fmt(h[27],0), h[27] > 5000 ? "timing only" : "deg²"],
   ]);
   let msg = `Sensitivity bottoms out at <b>${sci(h[0])} /√Hz near ${fmt(h[1],0)} Hz</b> — a displacement of ${sci(h[15])} m/√Hz, about 1/1000 of a proton radius. A 1.4+1.4 M☉ binary is visible (SNR 8, averaged over sky and orientation) to <b>${fmt(h[4],0)} Mpc</b>; optimally oriented, ${fmt(h[3],0)} Mpc. This binary gives SNR <b>${fmt(h[5],1)}</b> in one detector${h[5]>=8?" — a detection":" — below the usual SNR ≈ 8 threshold"}.`;
@@ -843,6 +848,7 @@ function drawLigo(flat){
     ? `With fewer than three detectors timing gives only a <b>ring</b> on the sky (amplitude ratios narrow it somewhat in practice) — this is why Virgo joining turned GW170817 into a 28 deg² patch instead of a ring.`
     : `Timing triangulation (Fisher, σ<sub>t</sub>=1/(2πρσ<sub>f</sub>), arrival time marginalised) localizes to <b>${fmt(h[27],0)} deg²</b> at 90%. Move the source into a network blind spot or edge-on (ι=90°) and watch both SNR and area degrade.`);
   msg += ` <b>Stochastic:</b> cross-correlation SNR ${fmt(h[40],2)}σ for Ω=10^${fmt(L.omega,1)} over ${fmt(L.stochy,1)} yr (γ₀=${fmt(h[42],2)}); Ω sensitivity (SNR=1) ${h[41].toExponential(1)}. Noise is independent between sites, signal is common — SNR grows only as √T, which is why this is a years-long measurement.`;
+  msg += ` <b>Matched filter:</b> recovered ${fmt(h[43],1)}σ vs analytic ${fmt(h[44],1)}σ (${fmt(h[45]*100,0)}%) with template Mc ratio ${fmt(L.mfratio,3)}; noise-only searches peak near ${fmt(h[46],1)}σ by chance. Chirp-mass mismatch decoheres the template phase — that is why real banks need ~10⁵ templates.`;
   document.getElementById("lexplain").innerHTML = msg;
 }
 
