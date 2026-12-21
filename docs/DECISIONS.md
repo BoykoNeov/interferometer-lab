@@ -86,3 +86,4 @@
 - **D20** RFI flagger is median/MAD statistics (channel, step,
   sigma-clip), not model-based; flagged visibilities are marked,
   not removed, so closure indexing stays valid.
+- **D21** Pulsar scintillation is a separable-correlation Gaussian field, not a phase-screen FFT; scalings are the physics, scintle shapes illustrative.

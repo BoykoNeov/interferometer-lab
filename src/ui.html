@@ -67,6 +67,7 @@
 <div class="tabs">
   <button class="tab on" id="tab-radio">Radio interferometer</button>
   <button class="tab" id="tab-ligo">LIGO / laser interferometer</button>
+  <button class="tab" id="tab-pulsar">Pulsar scintillation</button>
 </div>
 <main>
 
@@ -174,6 +175,32 @@
       <canvas class="chart" id="cv-sky" width="900" height="450"></canvas>
     </div>
     <div class="explain" id="lexplain"></div>
+  </div>
+</div>
+</section>
+<section id="sec-pulsar" style="display:none">
+<div class="layout">
+  <div class="panel">
+    <h2>Pulsar</h2>
+    <div class="btnrow">
+      <button data-ppreset="b0329" title="B0329+54: P=714 ms, DM=27. Classic scintillator.">B0329+54</button>
+      <button data-ppreset="vela" title="Vela: P=89 ms, DM=68.">Vela</button>
+      <button data-ppreset="crab" title="Crab: P=33 ms, DM=57, giant pulses.">Crab</button>
+      <button data-ppreset="msp" title="Millisecond pulsar: P=3 ms, DM=10.">MSP 3 ms</button>
+    </div>
+    <div id="psliders"></div>
+  </div>
+  <div>
+    <div class="stats" id="pstats"></div>
+    <div class="fig"><h3>Dynamic spectrum (frequency × time, 60 min)</h3>
+      <p>Interstellar scintillation: the thin scattering screen makes bright scintles of width Δν<sub>d</sub> in frequency and τ<sub>d</sub> in time. Δν<sub>d</sub> ∝ ν<sup>4.4</sup>/DM² — raise the frequency and scintles widen dramatically; raise DM and they shrink.</p>
+      <canvas class="chart" id="cv-dyn" width="900" height="420"></canvas>
+    </div>
+    <div class="fig" style="margin-top:12px"><h3>Folded pulse profile</h3>
+      <p>Dispersion sweeps the pulse across the band (Δt = 4.15 ms·DM·(ν<sub>lo</sub><sup>−2</sup>−ν<sub>hi</sub><sup>−2</sup>)); without dedispersion the folded profile smears and the peak collapses. Gating keeps only the on-pulse window: SNR gain 1/√(2·duty).</p>
+      <canvas class="wave" id="cv-prof" width="900" height="240"></canvas>
+    </div>
+    <div class="explain" id="pexplain"></div>
   </div>
 </div>
 </section>
@@ -765,20 +792,86 @@ function drawLigo(flat){
   document.getElementById("lexplain").innerHTML = msg;
 }
 
+
+/* ---------- pulsar ---------- */
+const P = {};
+makeSliders(document.getElementById("psliders"), [
+  {group:"Pulsar", open:true, help:"Period, dispersion measure, duty cycle."},
+  {key:"period", help:"Rotation period; short periods smear worse under DM sweep.", label:"Period", min:0, max:3.3, step:0.01, val:Math.log10(714), fmt:v=>fmt(Math.pow(10,v),Math.pow(10,v)<10?1:0)+" ms"},
+  {key:"dm", help:"Dispersion measure: electron column. Sets scintle size and DM sweep.", label:"DM", min:2, max:500, step:1, val:27, fmt:v=>fmt(v,0)+" pc/cm³"},
+  {key:"duty", help:"Pulse duty cycle; narrower = bigger gating gain.", label:"Duty cycle", min:0.5, max:30, step:0.5, val:5, fmt:v=>fmt(v,1)+"%"},
+  {group:"Observation", open:true, help:"Frequency, bandwidth, dedispersion, gating."},
+  {key:"pfreq", help:"Scintillation bandwidth scales nu^4.4.", label:"Frequency", min:0.15, max:8, step:0.05, val:1.4, fmt:v=>fmt(v,2)+" GHz"},
+  {key:"pbw", help:"Total bandwidth; more scintles averaged, lower modulation.", label:"Bandwidth", min:50, max:2000, step:10, val:400, fmt:v=>fmt(v,0)+" MHz"},
+  {key:"dedisp", help:"Dedispersion realigns channels before folding.", label:"Dedispersion", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"on":"off"},
+  {key:"gate", help:"Keep only on-pulse phase window.", label:"On-pulse gating", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"on":"off"},
+], P, () => schedulePulsar());
+const PPRESETS = {b0329:{period:714,dm:27,duty:5}, vela:{period:89,dm:68,duty:3},
+  crab:{period:33,dm:57,duty:4}, msp:{period:3,dm:10,duty:10}};
+document.querySelectorAll("[data-ppreset]").forEach(b => b.addEventListener("click", () => {
+  const p = PPRESETS[b.dataset.ppreset];
+  setSlider(P,"period",Math.log10(p.period)); setSlider(P,"dm",p.dm);
+  setSlider(P,"duty",p.duty); schedulePulsar();
+}));
+let pTimer = null, pToken = 0;
+function schedulePulsar(){ clearTimeout(pTimer); pTimer = setTimeout(runPulsar, 90); }
+async function runPulsar(){
+  const token = ++pToken;
+  const a = [Math.pow(10,P.period), P.dm, P.duty, P.pfreq, P.pbw, P.gate, P.dedisp, 42];
+  let flat;
+  if(wasm) flat = wasmFlat("interf_pulsar", a);
+  else flat = await apiFlat("/api/pulsar", {period:a[0],dm:a[1],duty:a[2],freq:a[3],bw:a[4],gate:a[5],dedisp:a[6]});
+  if(token !== pToken) return;
+  drawPulsar(flat);
+}
+function drawPulsar(flat){
+  const h = flat.slice(0,32), NF = h[8]|0, NT = h[9]|0, NP = h[10]|0;
+  const dyn = flat.slice(32, 32+NF*NT), prof = flat.slice(32+NF*NT, 32+NF*NT+NP);
+  const ideal = flat.slice(32+NF*NT+NP, 32+NF*NT+2*NP);
+  document.getElementById("pstats").innerHTML = [
+    ["Scintle Δνd", fmt(h[0],h[0]<10?1:0), "MHz"], ["Scintle τd", fmt(h[1],0), "min"],
+    ["Modulation index", fmt(h[2],2), ""], ["Scintles in obs", fmt(h[3],0), ""],
+    ["DM sweep", fmt(h[4],1), "ms"], ["Profile peak", fmt(h[5],2), ""],
+    ["Gating gain", fmt(h[6],2), "×"], ["Gate window", fmt(h[7]*100,0), "%"],
+  ].map(([k,v,u])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join("");
+  const cv = document.getElementById("cv-dyn"), ctx = cv.getContext("2d");
+  const cw = cv.width/NT, chh = cv.height/NF;
+  for(let f=0;f<NF;f++) for(let t=0;t<NT;t++){
+    const v = Math.min(dyn[f*NT+t]/2.5, 1);
+    ctx.fillStyle = `rgb(${20+v*235|0},${30+v*160|0},${60+v*60|0})`;
+    ctx.fillRect(t*cw, cv.height-(f+1)*chh, cw+1, chh+1);
+  }
+  ctx.fillStyle = "#fff"; ctx.font = "13px sans-serif";
+  ctx.fillText("time → 60 min", 10, cv.height-8);
+  ctx.fillText(fmt(P.pfreq+P.pbw/2000,2)+" GHz", 10, 16);
+  ctx.fillText(fmt(Math.max(P.pfreq-P.pbw/2000,0.01),2)+" GHz", 10, cv.height-24);
+  const cv2 = document.getElementById("cv-prof"), c2 = cv2.getContext("2d");
+  c2.clearRect(0,0,cv2.width,cv2.height);
+  const plot = (arr,color)=>{ c2.strokeStyle=color; c2.lineWidth=2; c2.beginPath();
+    arr.forEach((v,i)=>{ const x=i/(NP-1)*cv2.width, y=cv2.height-15-v*(cv2.height-40);
+      i?c2.lineTo(x,y):c2.moveTo(x,y); }); c2.stroke(); };
+  plot(ideal,"#5ec8ff"); plot(prof,"#ffd93d");
+  c2.fillStyle="#5ec8ff"; c2.fillText("ideal",10,16);
+  c2.fillStyle="#ffd93d"; c2.fillText(P.dedisp>0.5?"dedispersed":"smeared (no dedispersion)",60,16);
+  document.getElementById("pexplain").innerHTML =
+    `<b>Scintillation:</b> Δν<sub>d</sub>=${fmt(h[0],1)} MHz, τ<sub>d</sub>=${fmt(h[1],0)} min, ~${fmt(h[3],0)} scintles in the hour — band-averaged modulation index ${fmt(h[2],2)} (averaging many scintles stabilizes flux; a narrowband observation would flicker at ~100%). ` +
+    `<b>Dispersion:</b> sweep ${fmt(h[4],1)} ms across the band vs period ${fmt(h[11],0)} ms — ` +
+    (P.dedisp>0.5 ? `dedispersed, profile peak ${fmt(h[5],2)}.` : `<b>not dedispersed</b>: peak crushed to ${fmt(h[5],2)}. Flip dedispersion on.`) +
+    (P.gate>0.5 ? ` <b>Gating</b> keeps ${fmt(h[7]*100,0)}% of phase for ${fmt(h[6],2)}× SNR — why pulsar searches fold and gate, and why interferometers gate on-pulse to image pulsars at all.` : ` Turn gating on for the SNR gain.`);
+}
 /* ---------- tabs / boot ---------- */
-const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo");
-tabR.addEventListener("click", () => {
-  tabR.classList.add("on"); tabL.classList.remove("on");
-  document.getElementById("sec-radio").style.display = "";
-  document.getElementById("sec-ligo").style.display = "none";
-  scheduleRadio();
-});
-tabL.addEventListener("click", () => {
-  tabL.classList.add("on"); tabR.classList.remove("on");
-  document.getElementById("sec-ligo").style.display = "";
-  document.getElementById("sec-radio").style.display = "none";
-  scheduleLigo();
-});
+const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar");
+function showTab(which){
+  tabR.classList.toggle("on", which==="radio");
+  tabL.classList.toggle("on", which==="ligo");
+  tabP.classList.toggle("on", which==="pulsar");
+  document.getElementById("sec-radio").style.display = which==="radio"?"":"none";
+  document.getElementById("sec-ligo").style.display = which==="ligo"?"":"none";
+  document.getElementById("sec-pulsar").style.display = which==="pulsar"?"":"none";
+}
+tabR.addEventListener("click", () => { showTab("radio"); scheduleRadio(); });
+tabL.addEventListener("click", () => { showTab("ligo"); scheduleLigo(); });
+tabP.addEventListener("click", () => { showTab("pulsar"); schedulePulsar(); });
 loadWasm().then(() => { runRadio(); });
 </script>
 </body>

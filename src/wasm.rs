@@ -3,6 +3,7 @@
 //! f64 values from the returned pointer (layouts: flatten_radio/flatten_ligo).
 
 use crate::ligo::{flatten_ligo, simulate_ligo, LigoInput};
+use crate::pulsar::{flatten_pulsar, simulate_pulsar, PulsarInput};
 use crate::{flatten_radio, simulate_radio, RadioInput};
 
 static mut BUFFER: [f64; 262144] = [0.0; 262144];
@@ -113,4 +114,16 @@ pub extern "C" fn interf_ligo(
 #[no_mangle]
 pub extern "C" fn interf_len() -> usize {
     unsafe { *std::ptr::addr_of!(LEN) }
+}
+
+#[no_mangle]
+pub extern "C" fn interf_pulsar(
+    period_ms: f64, dm: f64, duty_pct: f64, freq_ghz: f64,
+    bw_mhz: f64, gate: f64, dedisperse: f64, seed: f64,
+) -> *const f64 {
+    let inp = PulsarInput {
+        period_ms, dm, duty_pct, freq_ghz, bw_mhz, gate, dedisperse,
+        seed: seed as u64,
+    };
+    store(flatten_pulsar(&simulate_pulsar(&inp)))
 }

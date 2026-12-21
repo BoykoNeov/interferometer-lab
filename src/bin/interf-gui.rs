@@ -3,6 +3,7 @@
 //! crates. Closing this console window stops the simulator.
 
 use interferometer::ligo::{flatten_ligo, simulate_ligo, LigoInput};
+use interferometer::pulsar::{flatten_pulsar, simulate_pulsar, PulsarInput};
 use interferometer::{flat_to_json, flatten_radio, simulate_radio, RadioInput};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -102,6 +103,16 @@ fn handle(mut stream: std::net::TcpStream) {
             iota_deg: g("iota", d.iota_deg),
         };
         ("application/json", flat_to_json(&flatten_ligo(&simulate_ligo(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/pulsar?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = PulsarInput::default();
+        let inp = PulsarInput {
+            period_ms: g("period", d.period_ms), dm: g("dm", d.dm),
+            duty_pct: g("duty", d.duty_pct), freq_ghz: g("freq", d.freq_ghz),
+            bw_mhz: g("bw", d.bw_mhz), gate: g("gate", d.gate),
+            dedisperse: g("dedisp", d.dedisperse), seed: 42,
+        };
+        ("application/json", flat_to_json(&flatten_pulsar(&simulate_pulsar(&inp))))
     } else if path == "/" || path.starts_with("/index") {
         ("text/html; charset=utf-8", UI.to_string())
     } else {

@@ -130,6 +130,11 @@ Högbom CLEAN → restored image + residual.
   screen flux 1.93 dyn 316. Estimated phases are effective phases
   fitting the smeared model, not the true screen (baseline phase
   error vs truth ~66 deg) — flux recovery is the honest metric.
+- **Pulsar tab**: thin-screen scintillation dynamic spectrum
+  (96x64), dnu_d = 8 MHz (nu/1.4)^4.4 (30/DM)^2, tau_d = 30 min
+  (nu/1.4)^1.2 (30/DM); Gaussian field, exponential correlation,
+  exp intensity. DM sweep 4.15 ms DM (nu_lo^-2-nu_hi^-2); folding
+  smear unless dedispersed; gating gain 1/sqrt(2 duty).
 - **RFI + flagging game**: narrowband transmitter in one channel
   (terrestrial fringe phase) + broadband impulsive bursts every 7th
   step, amplitude slider. Flagger: whole-channel median outlier,
@@ -206,7 +211,7 @@ Waveform: Newtonian chirp, merger at t = 0.
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 60/60)
+## Validation anchors (`interf validate`, 66/66)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux
