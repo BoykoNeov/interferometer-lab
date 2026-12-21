@@ -1,0 +1,26 @@
+[package]
+name = "interferometer"
+version = "0.12.0"
+edition = "2021"
+description = "Radio aperture-synthesis + LIGO noise-budget simulator: one Rust core for desktop and browser (WASM)"
+license = "MIT"
+
+[lib]
+name = "interferometer"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "interf"
+path = "src/main.rs"
+
+[[bin]]
+name = "interf-gui"
+path = "src/bin/interf-gui.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

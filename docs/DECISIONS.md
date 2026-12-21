@@ -1,0 +1,88 @@
+# Decision log
+
+- **D1** Both halves of the brief in one lab: radio aperture synthesis *and*
+  LIGO noise budget, as two tabs sharing one Rust core. They are the same
+  idea — interferometry — at opposite ends of the spectrum.
+- **D2** Zero external crates; hand-written FFT, RNG, HTTP GUI server and
+  WASM exports, matching the other simulator projects. One core, three
+  surfaces (CLI / Windows GUI / WASM web), no parallel JS model.
+- **D3** Sky positions in synthesized beams (θ = λ/Bmax), physical scale
+  reported. Switching arrays then compares uv geometry fairly instead of
+  sources flying off the field; baseline/frequency sliders move the
+  physical scale, primary beam and noise.
+- **D4** Internal FFT grid zero-padded to 256², centre 128² displayed.
+  Nearest-neighbour gridding on 128² gave CLEAN flux bias +14%; padding
+  halves the uv cell and the bias drops to −1.4% (1.972/2.000 Jy).
+- **D5** CLEAN threshold max(3σ, 1% dirty peak). Deeper cleaning mostly
+  fits sidelobes/noise and inflates recovered flux.
+- **D6** LIGO ASD is a calibrated analytic budget, not a digitized curve,
+  so every slider (power, mass, temperature, coating, isolation, arm
+  length) acts through its physical scaling. Calibrated on BNS range
+  (193 Mpc vs ~190 design) and min ASD (2.8e-24).
+- **D7** SNR quoted for optimal orientation, single detector, with
+  horizon/range = 2.26 shown explicitly — the GW150914 anchor states its
+  convention instead of pretending to reproduce the O1 network SNR.
+- **D8** Seeded RNG everywhere: noise, phase errors, dropped antennas and
+  random arrays are reproducible run-to-run and identical across surfaces.
+- **D9** CLEAN subtracts the *full* beam, not a window. A ±96 px window
+  diverged on the 2-antenna fringe (clean peak 14 350 Jy): stripes do not
+  decay, so overlapping partial subtractions amplify. Full subtraction
+  converges (recovered 0.99/1.00 Jy) and a sweep test over all
+  array×sky×snapshot combinations guards it.
+- **D10** Self-calibration is the real loop (CLEAN model → Stefcal gain
+  solve per solution interval → correct → re-image), not a cosmetic
+  coherence rescale; closure phase/amplitude residuals against truth are
+  shown before/after to prove gains cancel and the correction is honest.
+  Closure amplitudes use quadruples — a triangle product retains |g_j|²
+  and is not a closure quantity (caught when EHT showed 35% residual
+  under 10% amp errors; quadruples give 0.04%).
+- **D11** Multi-scale CLEAN + spectral index share one minor cycle:
+  scale-convolved PSF templates T0/T1/T2 from the Taylor PSFs, so
+  MS-CLEAN and MT-MFS compose instead of being separate imagers.
+  One channel / Högbom mode reduces exactly to the v0.1 behaviour
+  (all earlier anchors unchanged). α bias ~0.2 at ±40% bandwidth is
+  documented Taylor truncation, not hidden.
+- **D12** Wide-field scenario is parameterized by field of view in
+  degrees (beam size in radians), not by distorting the physical
+  baseline/frequency: at 0° the exact w phase is still computed with
+  physical θ and is negligible, so all earlier anchors are unchanged.
+  Correction is position-dependent-PSF CLEAN (radial q bins), chosen
+  over w-projection gridding because it composes with the existing
+  MS/MT-MFS template minor cycle; equivalence and the real-world
+  alternatives are documented in MODEL.md.
+- **D13** Stokes Q/U/V are full visibility sets imaged with the same
+  minor cycle (not derived from I components), so leakage, Faraday
+  depolarization and noise behave honestly. Faraday spectrum is
+  sampled at the I peak only — a teaching RM synthesis, not a
+  Faraday cube. Self-cal gains (solved on I) are not applied to
+  Stokes; documented in MODEL.md.
+- **D14** A-projection is the same minor-cycle position-dependent-PSF
+  machinery as the w-term (D12), generalized to 2-D position bins
+  carrying A_i A_j/mean-PB per visibility; not gridding-convolution
+  A-projection. Pointing offsets use a separate RNG so default noise
+  sequences (and anchors) are unchanged.
+- **D15** Squeezing as PSD factors on the two quantum components
+  (shot / radiation pressure) with vacuum-mixing loss, not a full
+  two-photon formalism with ponderomotive correlations. The
+  phase-vs-FD contrast and loss ceiling are the teaching points;
+  default 0 dB keeps design anchors exact.
+- **D16** Mosaic = concatenated per-pointing visibility sets imaged
+  jointly with the A-projection template machinery (forced on in
+  mosaic mode), apparent flux normalised by S(r)=sqrt(sum PB_p^2).
+  Not per-pointing imaging + linear co-add; joint deconvolution is
+  the modern practice and reuses D14 exactly.
+- **D17** Ionosphere as a seeded Kolmogorov mode screen in the
+  AProj direction-dependent machinery; correction is exact-screen
+  DD template subtraction (upper bound of facet calibration), not
+  screen estimation. DI self-cal deliberately left unable to fix it.
+- **D18** Network localization is timing-Fisher only (amplitude/
+  phase coherence across detectors ignored), equal sensitivities,
+  approximate arm azimuths. Honest order-of-magnitude areas, not
+  BAYESTAR posteriors.
+- **D19** Facet calibration estimates effective per-facet/block
+  antenna phases against the CLEAN model (peeling + phasor solve),
+  closing the D17 known-screen caveat. No screen-parameter fit;
+  phases are not claimed to equal the true screen.
+- **D20** RFI flagger is median/MAD statistics (channel, step,
+  sigma-clip), not model-based; flagged visibilities are marked,
+  not removed, so closure indexing stays valid.

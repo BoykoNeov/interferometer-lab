@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interferometer Lab — aperture synthesis &amp; LIGO</title>
+<style>
+  :root{--bg:#0b0e17;--panel:#141a2b;--panel2:#1a2138;--text:#e8ecf6;--muted:#93a0bd;
+        --accent:#ffb454;--accent2:#5ec8ff;--border:#26304d}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{padding:14px 18px 0;display:flex;flex-wrap:wrap;gap:12px;align-items:baseline}
+  h1{font-size:20px;margin:0}
+  .sub{color:var(--muted);font-size:13px}
+  .tabs{display:flex;gap:8px;padding:12px 18px 0}
+  .tab{background:var(--panel);color:var(--muted);border:1px solid var(--border);
+       border-radius:10px 10px 0 0;padding:9px 16px;cursor:pointer;font-size:14px}
+  .tab.on{background:var(--panel2);color:var(--text);border-bottom-color:var(--panel2)}
+  main{padding:14px 18px 30px}
+  .layout{display:grid;grid-template-columns:300px 1fr;gap:14px;align-items:start}
+  @media(max-width:900px){.layout{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px}
+  .panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+            margin:14px 0 8px}
+  .panel h2:first-child{margin-top:0}
+  label{display:block;font-size:13px;margin:9px 0 2px}
+  label .val{float:right;color:var(--accent);font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--border);
+         border-radius:8px;padding:7px;font-size:14px}
+  .btnrow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--border);
+         border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12.5px}
+  button:hover{border-color:var(--accent)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+  .fig{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px}
+  .fig h3{margin:0 0 2px;font-size:14px}
+  .fig p{margin:0 0 8px;color:var(--muted);font-size:12px;min-height:28px}
+  canvas.img{width:100%;aspect-ratio:1;background:#05070d;border-radius:8px;display:block}
+  canvas.chart{width:100%;height:340px;background:#05070d;border-radius:8px;display:block}
+  canvas.wave{width:100%;height:220px;background:#05070d;border-radius:8px;display:block}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+  .stat{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px}
+  .stat .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .stat .v{font-size:19px;margin-top:3px;font-variant-numeric:tabular-nums}
+  .stat .u{font-size:12px;color:var(--muted)}
+  .explain{background:var(--panel);border:1px solid var(--border);border-left:3px solid var(--accent);
+           border-radius:10px;padding:12px 14px;font-size:14px;line-height:1.55;margin-top:12px}
+  .legend{font-size:12px;color:var(--muted);margin-top:6px}
+  .legend span{margin-right:12px;white-space:nowrap}
+  .sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
+  .check{font-size:13px;color:var(--muted)}
+  details.grp{border-top:1px solid var(--border);margin-top:10px;padding-top:4px}
+  details.grp summary{cursor:pointer;font-size:13px;text-transform:uppercase;
+    letter-spacing:.08em;color:var(--muted);padding:6px 0;list-style:none}
+  details.grp summary::before{content:"▸ ";color:var(--accent)}
+  details.grp[open] summary::before{content:"▾ "}
+  .help{color:var(--accent2);font-size:11px;cursor:help}
+</style>
+</head>
+<body>
+<header>
+  <h1>📡 Interferometer Lab</h1>
+  <div class="sub">One Rust core: radio aperture synthesis (uv coverage → dirty beam → CLEAN) and a LIGO noise budget. Same physics on Windows and in the browser (WASM).</div>
+</header>
+<div class="tabs">
+  <button class="tab on" id="tab-radio">Radio interferometer</button>
+  <button class="tab" id="tab-ligo">LIGO / laser interferometer</button>
+</div>
+<main>
+
+<!-- ============================ RADIO ============================ -->
+<section id="sec-radio">
+<div class="layout">
+  <div class="panel">
+    <h2>Array</h2>
+    <select id="array">
+      <option value="0">Two antennas (one baseline)</option>
+      <option value="1">Three antennas (closure triangle)</option>
+      <option value="2" selected>VLA-like Y (27)</option>
+      <option value="3">ALMA-like spiral (36)</option>
+      <option value="4">EHT-like sparse VLBI (8)</option>
+      <option value="5">MeerKAT-like core+outriggers (40)</option>
+      <option value="6">SKA-like random (48)</option>
+      <option value="7">Filled aperture (reference)</option>
+    </select>
+    <div class="btnrow">
+      <button data-rpreset="fringe" title="Two antennas: 100% sidelobes, ghost stripes — why aperture synthesis exists.">Ghost fringes: 2 antennas</button>
+      <button data-rpreset="snapshot" title="Snapshot uv coverage vs 8 h Earth-rotation synthesis.">Snapshot vs 8 h</button>
+      <button data-rpreset="eht" title="Sparse VLBI: huge resolution, terrible uv filling.">EHT sparse</button>
+      <button data-rpreset="clean" title="Scrub CLEAN iterations and watch ghosts get subtracted.">Watch CLEAN work</button>
+      <button data-rpreset="selfcal" title="35° phase errors destroy the image; self-calibration rescues it. Closure phases never cared.">Self-cal rescue (35° errors)</button>
+      <button data-rpreset="msclean" title="Extended halo: multi-scale CLEAN recovers flux point-CLEAN misses.">Multi-scale halo</button>
+      <button data-rpreset="spectral" title="Two-term Taylor MFS: spectral index α map across 8 channels.">Spectral index α map</button>
+      <button data-rpreset="widefield" title="60° field: w-term defocuses off-axis sources; correction restores them.">Wide field w-term (60°)</button>
+      <button data-rpreset="polar" title="Stokes Q/U/V + Faraday RM synthesis across channels.">Polarization + Faraday RM</button>
+      <button data-rpreset="aproj" title="Primary-beam attenuation + pointing errors; A-projection fixes the PSF.">Primary beam + pointing</button>
+      <button data-rpreset="mosaic" title="3×3 pointings recover sources outside one primary beam.">Mosaic 3×3</button>
+      <button data-rpreset="iono" title="60° Kolmogorov screen; try DD correction: known screen vs facet-estimated.">Ionosphere screen</button>
+      <button data-rpreset="rfi" title="20 Jy narrowband transmitter + impulsive bursts. Flag them: tune the threshold, maximize the score.">RFI flagging game</button>
+    </div>
+    <h2>Sky</h2>
+    <select id="sky">
+      <option value="0">Single point source</option>
+      <option value="1" selected>Double source</option>
+      <option value="2">Double, unequal (1 : 0.3)</option>
+      <option value="3">Core + jet</option>
+      <option value="4">Double lobes (Cygnus A-like)</option>
+      <option value="5">Core + halo</option>
+      <option value="6">Random field (confusion)</option>
+    </select>
+    <div id="rsliders"></div>
+    <label class="check"><input type="checkbox" id="scamp"> self-cal: amplitude + phase (else phase-only)</label>
+    <label class="check"><input type="checkbox" id="logstretch"> log stretch images</label>
+  </div>
+  <div>
+    <div class="stats" id="rstats"></div>
+    <div class="grid">
+      <div class="fig"><h3>True sky</h3><p>What is really up there (convolved with the clean beam, primary-beam attenuated).</p><canvas class="img" id="cv-truth" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>uv coverage</h3><p>Each dot is one Fourier component the array actually measured. Inset: antenna layout. Empty uv plane = unmeasured Fourier modes.</p><canvas class="img" id="cv-uv" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Dirty beam (PSF)</h3><p>Fourier transform of the sampling pattern. Every source is smeared into this shape — sidelobes are the ghosts.</p><canvas class="img" id="cv-beam" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Dirty image</h3><p>True sky convolved with the dirty beam. Bright sidelobes masquerade as sources.</p><canvas class="img" id="cv-dirty" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>CLEAN image</h3><p>Högbom CLEAN components restored with a Gaussian beam + residual. Scrub the iteration slider to watch it converge.</p><canvas class="img" id="cv-clean" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Residual</h3><p>What CLEAN could not explain: noise, calibration errors, extended structure.</p><canvas class="img" id="cv-resid" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Stokes Q</h3><p>Linear polarization Q (diverging). EVPA χ: Q = P cos2χ.</p><canvas class="img" id="cv-q" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Stokes U</h3><p>U = P sin2χ. Q/U rotate with λ² under Faraday rotation.</p><canvas class="img" id="cv-u" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Stokes V</h3><p>Circular polarization — usually ≪1% in radio sources.</p><canvas class="img" id="cv-v" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Polarized intensity P</h3><p>√(Q²+U²), debiased. Channel-averaging over a wide band depolarizes when RM·Δλ² is large.</p><canvas class="img" id="cv-p" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>EVPA χ</h3><p>Electric-vector position angle, masked where P is insignificant. Grey = unmeasured.</p><canvas class="img" id="cv-evpa" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Faraday spectrum |F(φ)|</h3><p>RM synthesis over the channels at the I peak. Peak φ = rotation measure; needs ≥2 channels.</p><canvas class="img" id="cv-faraday" width="384" height="384"></canvas></div>
+      <div class="fig"><h3>Spectral index α</h3><p>S ∝ ν<sup>α</sup> from two-term Taylor MFS (needs ≥2 channels). Blue steep (α≈−1, lobes/halo), yellow flat (α≈0, cores). Grey = too faint to measure.</p><canvas class="img" id="cv-alpha" width="384" height="384"></canvas></div>
+    </div>
+    <div class="explain" id="rexplain"></div>
+  </div>
+</div>
+</section>
+
+<!-- ============================ LIGO ============================ -->
+<section id="sec-ligo" style="display:none">
+<div class="layout">
+  <div class="panel">
+    <h2>Detector era</h2>
+    <div class="btnrow">
+      <button data-lpreset="o1">O1 (2015)</button>
+      <button data-lpreset="o3">O3 (2019)</button>
+      <button data-lpreset="design">aLIGO design</button>
+      <button data-lpreset="aplus">A+</button>
+      <button data-lpreset="voyager">Voyager (cryo)</button>
+      <button data-lpreset="ce">Cosmic Explorer 40 km</button>
+    </div>
+    <h2>Binary</h2>
+    <div class="btnrow">
+      <button data-bpreset="gw150914">GW150914 36+29</button>
+      <button data-bpreset="bns">BNS 1.4+1.4</button>
+      <button data-bpreset="gw170817">GW170817 @40 Mpc</button>
+      <button data-bpreset="nsbh">NS–BH 10+1.4</button>
+    </div>
+    <div id="lsliders"></div>
+  </div>
+  <div>
+    <div class="stats" id="lstats"></div>
+    <div class="fig"><h3>Strain noise budget (ASD)</h3>
+      <p>Every wall is a different physics: seismic below ~20 Hz, thermal in the middle, quantum shot noise at high frequency. More laser power trades radiation pressure against shot noise — there is an optimum.</p>
+      <canvas class="chart" id="cv-asd" width="900" height="340"></canvas>
+      <div class="legend" id="asdlegend"></div>
+    </div>
+    <div class="fig" style="margin-top:12px"><h3>Inspiral chirp</h3>
+      <p>Newtonian inspiral waveform (merger at t = 0). The chirp mass sets how fast frequency sweeps; distance sets the strain.</p>
+      <canvas class="wave" id="cv-wave" width="900" height="220"></canvas>
+    </div>
+    <div class="fig" style="margin-top:12px"><h3>Detector network sky map</h3>
+      <p>Network antenna response over the sky (sub-source lat/lon), detectors marked, source ✕. Timing triangulation between sites localizes the source; two detectors give a ring, three break it.</p>
+      <canvas class="chart" id="cv-sky" width="900" height="450"></canvas>
+    </div>
+    <div class="explain" id="lexplain"></div>
+  </div>
+</div>
+</section>
+</main>
+
+<script>
+const WASM_B64 = "__WASM_B64__";
+let wasm = null;
+async function loadWasm(){
+  if(!WASM_B64 || WASM_B64.startsWith("__")) return false;
+  try{
+    const bin = atob(WASM_B64), bytes = new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    const {instance} = await WebAssembly.instantiate(bytes, {});
+    wasm = instance.exports;
+    return true;
+  }catch(e){ return false; }
+}
+function wasmFlat(fn, args){
+  const ptr = wasm[fn](...args);
+  const len = wasm.interf_len();
+  return new Float64Array(wasm.memory.buffer, ptr, len).slice();
+}
+async function apiFlat(path, params){
+  const q = new URLSearchParams(params);
+  const r = await fetch(path + "?" + q.toString());
+  return Float64Array.from((await r.json()).flat);
+}
+
+/* ---------- slider factory ---------- */
+const R = {}, L = {};
+function makeSliders(el, defs, store, oninput){
+  let host = el;
+  for(const d of defs){
+    if(d.group){
+      const det = document.createElement("details");
+      det.className = "grp"; if(d.open) det.open = true;
+      const sum = document.createElement("summary");
+      sum.textContent = d.group; if(d.help) sum.title = d.help;
+      det.appendChild(sum); el.appendChild(det); host = det;
+      continue;
+    }
+    const lab = document.createElement("label");
+    lab.innerHTML = d.label + (d.help ? ' <span class="help" title="'+d.help+'">ⓘ</span>' : '')
+      + ' <span class="val"></span>';
+    if(d.help) lab.title = d.help;
+    const inp = document.createElement("input");
+    inp.type = "range"; inp.min = d.min; inp.max = d.max; inp.step = d.step; inp.value = d.val;
+    const val = lab.querySelector(".val");
+    const show = () => { val.textContent = d.fmt(parseFloat(inp.value)); };
+    inp.addEventListener("input", () => { store[d.key] = parseFloat(inp.value); show(); oninput(); });
+    store[d.key] = d.val; show();
+    store[d.key + "_el"] = inp; store[d.key + "_show"] = show; store[d.key + "_def"] = d;
+    if(d.help) inp.title = d.help;
+    host.appendChild(lab); host.appendChild(inp);
+  }
+}
+function setSlider(store, key, v){
+  store[key] = v;
+  if(store[key+"_el"]){ store[key+"_el"].value = v; store[key+"_show"](); }
+}
+const fmt = (x,d=2)=>x.toFixed(d);
+const sci = x => x===0 ? "0" : x.toExponential(1);
+
+makeSliders(document.getElementById("rsliders"), [
+  {group:"Observation", open:true, help:"Array, sky geometry and observing setup."},
+  {key:"sep", help:"Characteristic source separation in synthesized beams (θ=λ/Bmax).",   label:"Source separation (beams)", min:0.5, max:20, step:0.1, val:4, fmt:v=>fmt(v,1)},
+  {key:"hours", help:"Earth rotation sweeps uv tracks; 0 = snapshot. Longer = filled uv, lower sidelobes.", label:"Earth-rotation synthesis (h)", min:0, max:12, step:0.25, val:8, fmt:v=>v===0?"snapshot":fmt(v,2)+" h"},
+  {key:"dec", help:"Source declination; near the pole uv tracks become circles.",   label:"Declination (°)", min:-60, max:85, step:1, val:40, fmt:v=>fmt(v,0)+"°"},
+  {key:"lat", help:"Array latitude sets uv track shapes.",   label:"Array latitude (°)", min:-60, max:60, step:0.5, val:34, fmt:v=>fmt(v,1)+"°"},
+  {key:"freq", help:"Observing frequency; beam size θ=λ/Bmax, primary beam ∝ λ/dish.",  label:"Frequency", min:-1, max:2.6, step:0.01, val:Math.log10(1.4), fmt:v=>fmt(Math.pow(10,v),Math.pow(10,v)<10?2:0)+" GHz"},
+  {key:"base", help:"Longest baseline; sets angular resolution.",  label:"Longest baseline Bmax", min:-1, max:4.3, step:0.01, val:Math.log10(36), fmt:v=>{const b=Math.pow(10,v);return b<1?fmt(b*1000,0)+" m":fmt(b,b<100?1:0)+" km";}},
+  {group:"Imaging & CLEAN", open:true, help:"Weighting, deconvolution and spectral imaging."},
+  {key:"robust", help:"−2 uniform (sharp beam, worse noise) … +2 natural (best sensitivity, fat beam).",label:"Weighting (robust)", min:-2, max:2, step:0.1, val:0.5, fmt:v=>fmt(v,1)+(v>1.5?" natural":v<-1.5?" uniform":"")},
+  {key:"taper", help:"Gaussian uv taper: downweight long baselines, larger beam, less resolution.", label:"uv taper", min:0, max:1, step:0.05, val:0, fmt:v=>fmt(v,2)},
+  {key:"iter", help:"CLEAN minor-cycle iterations; scrub to watch convergence / over-cleaning.",  label:"CLEAN iterations", min:0, max:3000, step:25, val:600, fmt:v=>fmt(v,0)},
+  {key:"gain", help:"Fraction of peak subtracted per iteration (loop gain).",  label:"CLEAN gain", min:0.02, max:0.5, step:0.01, val:0.1, fmt:v=>fmt(v,2)},
+  {key:"dl", help:"Image pixel in beams — zoom. Smaller = wider field per pixel count.",    label:"Pixel (beams) — zoom", min:0.08, max:0.5, step:0.01, val:0.2, fmt:v=>fmt(v,2)},
+  {key:"msclean", help:"Multi-scale CLEAN recovers extended flux Högbom misses.",label:"CLEAN algorithm", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"multi-scale":"Högbom point"},
+  {key:"nchan", help:"Frequency channels for MT-MFS spectral imaging + bandwidth synthesis.",  label:"Frequency channels (MFS)", min:1, max:8, step:1, val:1, fmt:v=>fmt(v,0)},
+  {key:"bwfrac", help:"Total fractional bandwidth; wide bands fill uv radially and enable α maps.", label:"Fractional bandwidth Δν/ν", min:0, max:1.2, step:0.05, val:0.8, fmt:v=>fmt(v*100,0)+"%"},
+  {group:"Errors, noise & self-calibration", open:false, help:"Calibration errors, thermal noise, and solving gains from the data."},
+  {key:"phase", help:"Per-antenna phase errors, redrawn each time step. Coherence exp(−σ²).", label:"Phase errors (° rms / antenna)", min:0, max:60, step:1, val:0, fmt:v=>fmt(v,0)+"°"},
+  {key:"amp", help:"Per-antenna amplitude (gain) errors.",   label:"Amplitude errors (% rms)", min:0, max:20, step:0.5, val:0, fmt:v=>fmt(v,1)+"%"},
+  {key:"missing", help:"Fraction of antennas flagged offline.",label:"Antennas offline", min:0, max:0.8, step:0.05, val:0, fmt:v=>fmt(v*100,0)+"%"},
+  {key:"sefd", help:"System equivalent flux density; thermal noise σ=SEFD/√(2·BW·t).",  label:"SEFD", min:1, max:4, step:0.01, val:Math.log10(300), fmt:v=>fmt(Math.pow(10,v),0)+" Jy"},
+  {key:"bw", help:"Total bandwidth for thermal noise.",    label:"Bandwidth", min:0, max:3.9, step:0.01, val:3, fmt:v=>fmt(Math.pow(10,v),0)+" MHz"},
+  {key:"selfcal", help:"Solve antenna gains against the CLEAN model and re-image, this many rounds.",label:"Self-calibration rounds", min:0, max:5, step:1, val:0, fmt:v=>v===0?"off":fmt(v,0)},
+  {key:"solint", help:"Solution interval in time steps per gain solve.", label:"Solution interval (time steps)", min:1, max:12, step:1, val:1, fmt:v=>fmt(v,0)},
+  {group:"Wide field, beam & mosaic", open:false, help:"w-term, primary beam, pointing, A-projection, mosaicking."},
+  {key:"field", help:"Wide-field scenario: field of view in degrees; w-term grows off-axis.",  label:"Field of view (wide-field scenario)", min:0, max:80, step:1, val:0, fmt:v=>v<0.5?"small-field":fmt(v,0)+"°"},
+  {key:"wcorr", help:"Position-dependent-PSF correction of the w-term in CLEAN.",  label:"w-term correction", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"on (position-dep. PSF)":"off (2-D FFT)"},
+  {key:"pb", help:"Primary-beam FWHM in synthesized beams; 0 = physical Bmax/dish.",     label:"Primary-beam FWHM (0=physical)", min:0, max:40, step:1, val:0, fmt:v=>v<0.5?"physical (B/dish)":fmt(v,0)+" beams"},
+  {key:"pointing", help:"Per-antenna pointing offsets, % of PB, rotating with parallactic angle.",label:"Pointing error rms", min:0, max:25, step:1, val:0, fmt:v=>fmt(v,0)+"% of PB"},
+  {key:"acorr", help:"A-projection: templates carry per-antenna beam response per direction.",  label:"A-projection correction", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"on (direction-dep. PSF)":"off"},
+  {key:"pbcorr", help:"Divide image by primary beam / mosaic sensitivity (flat-sky).", label:"PB correction (flat-sky)", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"on (divide by PB)":"off (apparent sky)"},
+  {key:"moside", help:"Mosaic pointings per side; time splits across pointings.", label:"Mosaic pointings per side", min:1, max:3, step:1, val:1, fmt:v=>fmt(v,0)+"×"+fmt(v,0)},
+  {key:"mospacing", help:"Pointing spacing in PB FWHM; 0.5 is the Nyquist rule.",label:"Mosaic spacing", min:0.3, max:1.2, step:0.05, val:0.5, fmt:v=>fmt(v,2)+"× PB FWHM"},
+  {group:"Polarization", open:false, help:"Stokes Q/U/V, Faraday rotation, leakage."},
+  {key:"rm", help:"Foreground rotation measure; EVPA rotates ∝ RM·λ² across channels.",     label:"Faraday RM (foreground)", min:-500, max:500, step:5, val:0, fmt:v=>fmt(v,0)+" rad/m²"},
+  {key:"polscale", help:"Scale intrinsic polarization fractions of sky components.",label:"Polarization fraction scale", min:0, max:2, step:0.1, val:1, fmt:v=>fmt(v,1)+"×"},
+  {key:"leak", help:"Instrumental I→Q/U leakage (effective D-term); fake polarization.",   label:"Instrumental leakage I→Q/U", min:0, max:10, step:0.5, val:0, fmt:v=>fmt(v,1)+"%"},
+  {group:"Ionosphere", open:false, help:"Kolmogorov phase screen and direction-dependent correction."},
+  {key:"iono", help:"Ionospheric phase rms at f0; dispersive ∝1/ν, direction-dependent.",   label:"Ionospheric phase rms @f0", min:0, max:180, step:5, val:0, fmt:v=>fmt(v,0)+"°"},
+  {key:"ionocorr", help:"Off / known-screen DD correction / facet calibration estimated from data (slow).",label:"DD screen correction", min:0, max:2, step:1, val:0, fmt:v=>["off","known screen","facet-estimated"][v|0]},
+  {group:"RFI flagging game", open:false, help:"Interference injection and auto-flagging. Score rewards dynamic range and flux accuracy, penalizes flagged fraction."},
+  {key:"rfi", help:"Narrowband transmitter (one channel) + impulsive bursts, amplitude in Jy.", label:"RFI level", min:0, max:30, step:1, val:0, fmt:v=>fmt(v,0)+" Jy"},
+  {key:"rfiflag", help:"Auto-flagger: whole-channel + whole-step median outliers, then per-channel sigma clip.", label:"Auto-flagger", min:0, max:1, step:1, val:0, fmt:v=>v>0.5?"on":"off"},
+  {key:"rfithresh", help:"Flagging threshold in MAD-sigma. Low = aggressive (flags good data), high = RFI leaks through.", label:"Flag threshold", min:2, max:12, step:0.5, val:5, fmt:v=>fmt(v,1)+"σ"},
+], R, () => scheduleRadio());
+
+makeSliders(document.getElementById("lsliders"), [
+  {group:"Detector", open:true, help:"Arm length, power, mirrors, isolation — the noise budget knobs."},
+  {key:"arm", help:"Longer arms: strain noise ∝1/L everywhere. Cosmic Explorer wants 40 km.",   label:"Arm length", min:-0.3, max:1.6, step:0.01, val:Math.log10(4), fmt:v=>fmt(Math.pow(10,v),1)+" km"},
+  {key:"power", help:"More power: shot noise down 1/√P, radiation pressure up √P.", label:"Input laser power", min:0.7, max:2.7, step:0.01, val:Math.log10(125), fmt:v=>fmt(Math.pow(10,v),0)+" W"},
+  {key:"mass", help:"Heavier mirrors resist radiation-pressure kicks.",  label:"Mirror mass", min:10, max:200, step:1, val:40, fmt:v=>fmt(v,0)+" kg"},
+  {key:"temp", help:"Cryogenic mirrors cut thermal noise (Voyager/KAGRA).",  label:"Mirror temperature", min:10, max:300, step:1, val:293, fmt:v=>fmt(v,0)+" K"},
+  {key:"coat", help:"Mirror coating Brownian loss relative to aLIGO.",  label:"Coating loss (× aLIGO)", min:-1.3, max:0.5, step:0.01, val:0, fmt:v=>fmt(Math.pow(10,v),2)+"×"},
+  {key:"seis", help:"Seismic isolation relative to aLIGO; walls off low frequencies.",  label:"Seismic isolation (× aLIGO)", min:-1, max:1, step:0.01, val:0, fmt:v=>fmt(Math.pow(10,v),2)+"×"},
+  {group:"Binary", open:true, help:"Component masses and distance set chirp and SNR."},
+  {key:"m1", help:"Primary mass; chirp mass sets inspiral rate, total mass sets fISCO.",    label:"Mass 1 (M☉)", min:1, max:100, step:0.1, val:36, fmt:v=>fmt(v,1)},
+  {key:"m2", help:"Secondary mass.",    label:"Mass 2 (M☉)", min:1, max:100, step:0.1, val:29, fmt:v=>fmt(v,1)},
+  {key:"dist", help:"Luminosity distance; SNR ∝1/distance.",  label:"Distance", min:1, max:3.7, step:0.01, val:Math.log10(410), fmt:v=>fmt(Math.pow(10,v),0)+" Mpc"},
+  {group:"Squeezed light", open:false, help:"Quantum noise engineering: fixed vs frequency-dependent squeezing."},
+  {key:"sqdb", help:"Injected squeezing; 10 dB = 10× quantum PSD reduction before loss.",  label:"Squeezed light injected", min:0, max:15, step:0.5, val:0, fmt:v=>fmt(v,1)+" dB"},
+  {key:"sqmode", help:"Fixed phase trades shot vs radiation pressure; filter cavity wins both.",label:"Squeeze type", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"frequency-dependent (filter cavity)":"fixed phase quadrature"},
+  {key:"sqloss", help:"Optical loss mixes vacuum in and caps effective squeezing.",label:"Optical loss", min:0, max:40, step:1, val:10, fmt:v=>fmt(v,0)+"%"},
+  {group:"Network & localization", open:false, help:"Detector network, source position, antenna patterns."},
+  {key:"net", help:"H Hanford, L Livingston, V Virgo, K KAGRA, I LIGO-India.",   label:"Detector network", min:0, max:4, step:1, val:2, fmt:v=>["H","HL","HLV","HLVK","HLVKI"][v|0]},
+  {key:"srclat", help:"Sub-source latitude (point on Earth under the source).",label:"Source latitude", min:-90, max:90, step:1, val:-23, fmt:v=>fmt(v,0)+"°"},
+  {key:"srclon", help:"Sub-source longitude; move into blind spots to see SNR collapse.",label:"Source longitude", min:-180, max:180, step:1, val:60, fmt:v=>fmt(v,0)+"°"},
+  {key:"psi", help:"Polarization angle rotates F+/F× response.",   label:"Polarization angle ψ", min:0, max:180, step:5, val:0, fmt:v=>fmt(v,0)+"°"},
+  {key:"iota", help:"0 face-on (both polarizations), 90 edge-on (plus only, weaker).",  label:"Inclination ι", min:0, max:90, step:5, val:30, fmt:v=>fmt(v,0)+"°"},
+], L, () => scheduleLigo());
+
+/* ---------- radio ---------- */
+const ARRAY_PRESETS = {
+  0:{freq:1.4, base:1, lat:34, sefd:300, bw:1000, hours:0, dec:40},
+  1:{freq:1.4, base:1, lat:34, sefd:300, bw:1000, hours:0, dec:40},
+  2:{freq:1.4, base:36, lat:34, sefd:300, bw:1000, hours:8, dec:40},
+  3:{freq:230, base:16, lat:-23, sefd:3000, bw:7500, hours:4, dec:-30},
+  4:{freq:230, base:10000, lat:20, sefd:8000, bw:2000, hours:8, dec:20},
+  5:{freq:1.4, base:8, lat:-30.7, sefd:400, bw:800, hours:8, dec:-30},
+  6:{freq:1.4, base:150, lat:-26, sefd:100, bw:1000, hours:8, dec:-30},
+  7:{freq:1.4, base:36, lat:34, sefd:300, bw:1000, hours:0, dec:40},
+};
+document.getElementById("array").addEventListener("change", e => {
+  const p = ARRAY_PRESETS[e.target.value];
+  setSlider(R,"freq",Math.log10(p.freq)); setSlider(R,"base",Math.log10(p.base));
+  setSlider(R,"lat",p.lat); setSlider(R,"sefd",Math.log10(p.sefd));
+  setSlider(R,"bw",Math.log10(p.bw)); setSlider(R,"hours",p.hours); setSlider(R,"dec",p.dec);
+  scheduleRadio();
+});
+document.getElementById("sky").addEventListener("change", scheduleRadio);
+document.getElementById("logstretch").addEventListener("change", scheduleRadio);
+document.getElementById("scamp").addEventListener("change", scheduleRadio);
+
+document.querySelectorAll("[data-rpreset]").forEach(b => b.addEventListener("click", () => {
+  const k = b.dataset.rpreset;
+  if(k==="fringe"){
+    document.getElementById("array").value = "0";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "0"; setSlider(R,"iter",0);
+  } else if(k==="snapshot"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    setSlider(R,"hours",0);
+  } else if(k==="eht"){
+    document.getElementById("array").value = "4";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "5"; setSlider(R,"phase",15); setSlider(R,"sep",3);
+  } else if(k==="selfcal"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1";
+    setSlider(R,"phase",35); setSlider(R,"amp",10);
+    document.getElementById("scamp").checked = true;
+    setSlider(R,"selfcal",3); setSlider(R,"iter",600);
+  } else if(k==="msclean"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "5";
+    setSlider(R,"msclean",1); setSlider(R,"phase",0); setSlider(R,"selfcal",0);
+    setSlider(R,"nchan",1);
+  } else if(k==="spectral"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1";
+    setSlider(R,"nchan",4); setSlider(R,"bwfrac",0.8); setSlider(R,"phase",0);
+    setSlider(R,"selfcal",0);
+  } else if(k==="widefield"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1";
+    setSlider(R,"sep",10); setSlider(R,"field",60); setSlider(R,"wcorr",0);
+    setSlider(R,"phase",0); setSlider(R,"selfcal",0); setSlider(R,"nchan",1);
+  } else if(k==="polar"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "4";
+    setSlider(R,"nchan",8); setSlider(R,"bwfrac",1.0); setSlider(R,"rm",80);
+    setSlider(R,"polscale",1); setSlider(R,"leak",0); setSlider(R,"phase",0);
+    setSlider(R,"selfcal",0); setSlider(R,"field",0);
+  } else if(k==="aproj"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1";
+    setSlider(R,"sep",10); setSlider(R,"pb",12); setSlider(R,"pointing",10);
+    setSlider(R,"acorr",0); setSlider(R,"pbcorr",0); setSlider(R,"phase",0);
+    setSlider(R,"selfcal",0); setSlider(R,"field",0); setSlider(R,"nchan",1);
+  } else if(k==="mosaic"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1";
+    setSlider(R,"sep",16); setSlider(R,"pb",12); setSlider(R,"pointing",0);
+    setSlider(R,"moside",3); setSlider(R,"mospacing",0.5);
+    setSlider(R,"pbcorr",1); setSlider(R,"phase",0); setSlider(R,"selfcal",0);
+    setSlider(R,"field",0); setSlider(R,"nchan",1);
+  } else if(k==="iono"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1";
+    setSlider(R,"sep",10); setSlider(R,"iono",60); setSlider(R,"ionocorr",0);
+    setSlider(R,"iter",600); setSlider(R,"phase",0); setSlider(R,"selfcal",0);
+    setSlider(R,"pb",0); setSlider(R,"moside",1); setSlider(R,"nchan",4);
+    setSlider(R,"bwfrac",0.8);
+  } else if(k==="rfi"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1";
+    setSlider(R,"sep",4); setSlider(R,"nchan",8); setSlider(R,"rfi",20);
+    setSlider(R,"rfiflag",0); setSlider(R,"rfithresh",5);
+    setSlider(R,"iono",0); setSlider(R,"phase",0); setSlider(R,"selfcal",0);
+  } else if(k==="clean"){
+    document.getElementById("array").value = "2";
+    document.getElementById("array").dispatchEvent(new Event("change"));
+    document.getElementById("sky").value = "1"; setSlider(R,"iter",0);
+  }
+  scheduleRadio();
+}));
+
+let rTimer = null, rToken = 0;
+function scheduleRadio(){ clearTimeout(rTimer); rTimer = setTimeout(runRadio, 90); }
+
+function radioArgs(){
+  return [ +document.getElementById("array").value, +document.getElementById("sky").value,
+    R.sep, R.hours, R.dec, R.lat, Math.pow(10,R.freq), Math.pow(10,R.base),
+    R.robust, R.taper, R.iter, R.gain, R.phase, R.amp,
+    Math.pow(10,R.sefd), Math.pow(10,R.bw), R.missing, R.dl, 42,
+    R.selfcal, document.getElementById("scamp").checked ? 1 : 0, R.solint,
+    R.msclean, R.nchan, R.bwfrac, R.field, R.wcorr, R.rm, R.polscale, R.leak, R.pb, R.pointing, R.acorr, R.pbcorr, R.moside, R.mospacing, R.iono, R.ionocorr, R.rfi, R.rfiflag, R.rfithresh ];
+}
+async function runRadio(){
+  const token = ++rToken, a = radioArgs();
+  let flat;
+  if(wasm) flat = wasmFlat("interf_radio", a);
+  else flat = await apiFlat("/api/radio", {array:a[0],sky:a[1],sep:a[2],hours:a[3],dec:a[4],
+    lat:a[5],freq:a[6],base:a[7],robust:a[8],taper:a[9],iter:a[10],gain:a[11],phase:a[12],
+    amp:a[13],sefd:a[14],bw:a[15],missing:a[16],dl:a[17],seed:a[18],
+    selfcal:a[19],scamp:a[20],solint:a[21],msclean:a[22],nchan:a[23],bwfrac:a[24],field:a[25],wcorr:a[26],rm:a[27],polscale:a[28],leak:a[29],pb:a[30],pointing:a[31],acorr:a[32],pbcorr:a[33],moside:a[34],mospacing:a[35],iono:a[36],ionocorr:a[37],rfi:a[38],rfiflag:a[39],rfithresh:a[40]});
+  if(token !== rToken) return;
+  drawRadio(flat);
+}
+
+const INFERNO = [[0,0,4],[40,11,84],[101,21,110],[159,42,99],[212,72,66],[245,125,21],[250,193,39],[252,255,164]];
+function inferno(t){
+  t = Math.max(0, Math.min(1, t)) * (INFERNO.length-1);
+  const i = Math.floor(t), f = t-i, a = INFERNO[i], b = INFERNO[Math.min(i+1,INFERNO.length-1)];
+  return [a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f];
+}
+function drawFaraday(cv, spec, rmPeak){
+  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.fillStyle = "#0b0e18"; ctx.fillRect(0,0,W,H);
+  const mx = Math.max(...spec, 1e-12);
+  ctx.strokeStyle = "#3a4566"; ctx.beginPath();
+  ctx.moveTo(0,H-24); ctx.lineTo(W,H-24); ctx.stroke();
+  ctx.strokeStyle = "#ffb347"; ctx.lineWidth = 2; ctx.beginPath();
+  spec.forEach((v,i)=>{
+    const x = i/(spec.length-1)*W, y = H-24-(v/mx)*(H-48);
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke(); ctx.lineWidth = 1;
+  ctx.fillStyle = "#9fb2d8"; ctx.font = "13px sans-serif";
+  ctx.fillText("-1000", 4, H-6); ctx.fillText("φ rad/m²", W/2-24, H-6);
+  ctx.fillText("+1000", W-44, H-6);
+  if(rmPeak < 9000){
+    const x = (rmPeak+1000)/2000*W;
+    ctx.strokeStyle = "#ff5a5a"; ctx.beginPath();
+    ctx.moveTo(x,10); ctx.lineTo(x,H-24); ctx.stroke();
+    ctx.fillStyle = "#ff8a8a"; ctx.fillText("RM≈"+Math.round(rmPeak), Math.min(x+6,W-70), 22);
+  }
+}
+function drawImage(cv, img, N, mode){
+  const off = document.createElement("canvas"); off.width = N; off.height = N;
+  const ctx = off.getContext("2d"), id = ctx.createImageData(N,N);
+  let peak = 0, amax = 0;
+  for(const x of img){ peak = Math.max(peak,x); amax = Math.max(amax,Math.abs(x)); }
+  const log = document.getElementById("logstretch").checked;
+  const stretch = t => log ? Math.sign(t)*Math.log1p(Math.abs(t)*30)/Math.log1p(30)
+                           : Math.sign(t)*Math.sqrt(Math.abs(t));
+  for(let r=0;r<N;r++) for(let c=0;c<N;c++){
+    // flip y so north is up
+    const x = img[(N-1-r)*N+c], o = (r*N+c)*4;
+    let rgb;
+    if(mode==="alpha"){
+      rgb = x > 900 ? [22,26,40] : inferno((Math.max(-2,Math.min(1,x))+2)/3);
+    } else if(mode==="evpa"){
+      rgb = x > 900 ? [22,26,40] : inferno((x+90)/180);
+    } else if(mode==="div"){
+      const t = stretch(amax>0 ? x/amax : 0);
+      rgb = t>=0 ? inferno(t) : [30+40*(-t), 90+60*(-t), 160+95*(-t)];
+      if(Math.abs(t)<0.02) rgb = [8,10,18];
+    } else {
+      rgb = inferno(stretch(peak>0 ? Math.max(0,x)/peak : 0));
+    }
+    id.data[o]=rgb[0]; id.data[o+1]=rgb[1]; id.data[o+2]=rgb[2]; id.data[o+3]=255;
+  }
+  ctx.putImageData(id,0,0);
+  const g = cv.getContext("2d");
+  g.imageSmoothingEnabled = true;
+  g.clearRect(0,0,cv.width,cv.height);
+  g.drawImage(off,0,0,cv.width,cv.height);
+}
+function statCards(el, cards){
+  el.innerHTML = cards.map(c =>
+    `<div class="stat"><div class="k">${c[0]}</div><div class="v">${c[1]} <span class="u">${c[2]||""}</span></div></div>`).join("");
+}
+function fmtAngle(arcsec){
+  if(arcsec >= 60) return [fmt(arcsec/60,2), "arcmin"];
+  if(arcsec >= 0.01) return [fmt(arcsec,3), "arcsec"];
+  if(arcsec >= 1e-5) return [fmt(arcsec*1000,1), "mas"];
+  return [fmt(arcsec*1e6,1), "µas"];
+}
+function drawRadio(flat){
+  const h = flat.slice(0,72), N = h[0]|0;
+  const nuv = h[31]|0, nant = h[32]|0;
+  let o = 72;
+  const uv = flat.slice(o, o+2*nuv); o += 2*nuv;
+  const ant = flat.slice(o, o+2*nant); o += 2*nant;
+  const imgs = [];
+  for(let i=0;i<11;i++){ imgs.push(flat.slice(o, o+N*N)); o += N*N; }
+  const faraday = flat.slice(o, o+128);
+  drawImage(document.getElementById("cv-truth"), imgs[0], N, "pos");
+  drawImage(document.getElementById("cv-beam"), imgs[1], N, "div");
+  drawImage(document.getElementById("cv-dirty"), imgs[2], N, "div");
+  drawImage(document.getElementById("cv-clean"), imgs[3], N, "pos");
+  drawImage(document.getElementById("cv-resid"), imgs[4], N, "div");
+  drawImage(document.getElementById("cv-alpha"), imgs[5], N, "alpha");
+  drawImage(document.getElementById("cv-q"), imgs[6], N, "div");
+  drawImage(document.getElementById("cv-u"), imgs[7], N, "div");
+  drawImage(document.getElementById("cv-v"), imgs[8], N, "div");
+  drawImage(document.getElementById("cv-p"), imgs[9], N, "pos");
+  drawImage(document.getElementById("cv-evpa"), imgs[10], N, "evpa");
+  drawFaraday(document.getElementById("cv-faraday"), faraday, h[54]);
+  // uv coverage
+  const cv = document.getElementById("cv-uv"), g = cv.getContext("2d");
+  g.fillStyle = "#05070d"; g.fillRect(0,0,cv.width,cv.height);
+  const cx = cv.width/2, cy = cv.height/2, sc = cv.width*0.46;
+  g.strokeStyle = "#26304d"; g.beginPath(); g.arc(cx,cy,sc,0,7); g.stroke();
+  g.beginPath(); g.moveTo(cx-sc,cy); g.lineTo(cx+sc,cy); g.moveTo(cx,cy-sc); g.lineTo(cx,cy+sc); g.stroke();
+  g.fillStyle = "#5ec8ff";
+  for(let i=0;i<nuv;i++){
+    for(const s of [1,-1]){
+      const x = cx + s*uv[2*i]*sc, y = cy - s*uv[2*i+1]*sc;
+      g.fillRect(x-1.2, y-1.2, 2.4, 2.4);
+    }
+  }
+  // antenna inset
+  g.fillStyle = "rgba(20,26,43,.9)"; g.fillRect(8,8,92,92);
+  g.strokeStyle = "#26304d"; g.strokeRect(8,8,92,92);
+  g.fillStyle = "#ffb454";
+  for(let i=0;i<nant;i++){
+    g.beginPath();
+    g.arc(54 + ant[2*i]*84, 54 - ant[2*i+1]*84, 2.2, 0, 7); g.fill();
+  }
+  g.fillStyle = "#93a0bd"; g.font = "10px system-ui"; g.fillText("antennas", 12, 20);
+  g.fillText("u →", cv.width-30, cy-6); g.fillText("v ↑", cx+6, 16);
+
+  const [thV, thU] = fmtAngle(h[5]);
+  const [bmV, bmU] = fmtAngle(h[8]);
+  statCards(document.getElementById("rstats"), [
+    ["Resolution θ = λ/Bmax", thV, thU],
+    ["Beam FWHM", bmV, bmU],
+    ["Peak sidelobe", fmt(h[9]*100,1), "%"],
+    ["Baselines × times", fmt(h[2],0)+" × "+fmt(h[34],0), "= "+fmt(h[3],0)+" vis"],
+    ["uv fill", fmt(h[27]*100,1), "% of disc"],
+    ["Recovered / true flux", fmt(h[14],2)+" / "+fmt(h[15],2), "Jy"],
+    ["Dynamic range", h[16]>0?fmt(h[16],0):"—", "peak/resid rms"],
+    ["Thermal noise σ", sci(h[17]), "Jy/beam"],
+    ["Closure phase resid", fmt(h[35],2), "deg ("+fmt(h[44],0)+" triangles)"],
+    ["Closure amp resid", fmt(h[36],2), "%"],
+    ...(h[47]>1 ? [["α median (true wtd)", (h[45]>900?"—":fmt(h[45],2))+" ("+fmt(h[46],2)+")", h[47]+" chan"]] : []),
+    ...(h[48]>0.1 ? [["Max w-term phase", fmt(h[49],2), "cycles"],["Beam (scenario)", fmt(h[50],0), "arcmin"]] : []),
+    ...(h[56]<100 ? [["Primary beam FWHM", fmt(h[56],0), "beams"],["PB-corrected flux", fmt(h[60],2), "Jy"]] : []),
+    ...(h[61]>1 ? [["Mosaic pointings", fmt(h[61],0), ""],["Sensitivity @ sep/2", fmt(h[62],2), ""]] : []),
+    ...(h[64]>1 ? [["Iono phase rms", fmt(h[64],0), "deg"],["Coherence", fmt(h[65],2), ""]] : []),
+    ...(h[66]>1.5 ? [["Facet phase err", fmt(h[67],0), "deg"]] : []),
+    ...(h[69]>0.5 ? [["Flagged", fmt(h[68]*100,1), "%"],
+      ["Flagging score", fmt(Math.max(0, 300*Math.log10(Math.max(h[16],1)) - 500*h[68] - 400*Math.abs(h[14]/Math.max(h[15],0.01)-1)),0), "pts"]] : []),
+    ["Pol fraction @ I peak", fmt(h[52]*100,1), "%"],
+    ["EVPA @ I peak", fmt(h[53],0), "deg"],
+    ...(h[54]<9000 ? [["Faraday RM peak", fmt(h[54],0), "rad/m²"],["Depol factor", fmt(h[55],2), ""]] : []),
+    ...(h[39]>0 ? [
+      ["Dirty peak before → after self-cal", fmt(h[40],3)+" → "+fmt(h[10],3), "Jy/beam"],
+      ["Residual gain phase rms", fmt(h[37],1), "deg (last round)"],
+    ] : []),
+  ]);
+  const side = h[9]*100;
+  let msg;
+  if(h[1] <= 2){
+    msg = `<b>One baseline measures exactly one Fourier component.</b> The dirty beam is a pure cosine fringe with ${fmt(side,0)}% sidelobes: the image is the source repeated as endless ghost stripes, because infinitely many skies share that single Fourier mode. This is the whole problem of aperture synthesis in miniature — imaging is the art of filling the uv plane so the ghosts cancel.`;
+  } else if(R.hours === 0){
+    msg = `<b>Snapshot:</b> ${fmt(h[2],0)} baselines give ${fmt(h[2],0)} uv points (plus conjugates), peak sidelobe ${fmt(side,1)}%. Now drag <i>Earth-rotation synthesis</i> up: as the Earth turns, each baseline sweeps an elliptical uv track, the sampling fills in, and the dirty beam's ghosts collapse. That is why radio astronomers observe for 8–12 hours.`;
+  } else if(side > 25){
+    msg = `<b>Sparse uv coverage</b> (fill ${fmt(h[27]*100,1)}%, sidelobes ${fmt(side,1)}%): the dirty image is full of ghost copies of every source, at the sidelobe positions of the beam. CLEAN can subtract them only as well as the beam is known — try adding phase errors and watch the residual floor rise. VLBI (EHT) lives here permanently, which is why its images need such careful regularized reconstruction.`;
+  } else {
+    msg = `With ${fmt(h[3],0)} visibilities the sidelobes are down to ${fmt(side,1)}% and CLEAN recovers ${fmt(100*h[14]/Math.max(h[15],1e-9),0)}% of the flux. The remaining limits are the ones real arrays fight: calibration phase errors (coherence now ${fmt(h[19],3)}), missing short spacings for extended emission (try the halo sky + taper), and thermal noise σ = ${sci(h[17])} Jy/beam from the radiometer equation.`;
+  }
+  if(R.phase >= 20 && h[39] === 0) msg += ` Phase errors of ${fmt(R.phase,0)}° decorrelate the visibilities by exp(−σ<sub>φ</sub>²) ≈ ${fmt(h[19],2)} and scatter the missing flux into a noise-like halo. But look at the closure quantities: closure phase residual is only ${fmt(h[35],2)}° and closure amplitude ${fmt(h[36],2)}% — antenna gains cancel exactly in closure, so the data still contain the true sky. That is what self-calibration exploits: turn it on.`;
+  if(h[39] > 0) msg += ` <b>Self-calibration:</b> ${fmt(h[39],0)} rounds of image → CLEAN model → solve antenna gains (Stefcal least squares per solution interval) → correct → re-image. Dirty peak recovered ${fmt(h[40],3)} → ${fmt(h[10],3)} Jy/beam, residual rms ${sci(h[41])} → ${sci(h[12])}, last-round gain phases down to ${fmt(h[37],1)}° rms. Closure phases did not move (${fmt(h[35],2)}° → ${fmt(h[42],2)}°) — they cannot: gains cancel in closure, which is exactly why the correction is trustworthy and why VLBI imaging fits closure quantities directly.`;
+  if(R.msclean > 0.5) msg += ` <b>Multi-scale CLEAN</b> fits Gaussian components of several widths (scale chosen per iteration by residual energy explained), so extended emission is modelled by a few large components instead of hundreds of points: recovered flux ${fmt(h[14],2)} / ${fmt(h[15],2)} Jy. Toggle back to Högbom on the halo/lobes skies to see the flux it leaves behind.`;
+  if(h[47] > 1) msg += ` <b>Multi-frequency synthesis:</b> ${fmt(h[47],0)} channels over Δν/ν = ${fmt(R.bwfrac*100,0)}% — uv points scale radially with frequency (bandwidth synthesis: snapshot sidelobes collapse), and two-term Taylor imaging (I<sub>0</sub> + I<sub>1</sub>x) gives the α map. At ±40% bandwidth the Taylor truncation biases α by ~0.2 for steep sources; real MT-MFS adds a third term.`;
+  if(h[48] > 0.1 && h[51] < 0.5) msg += ` <b>Wide field, w-term ignored:</b> baselines are not coplanar, so off-axis sources pick up phase w(√(1−l²−m²)−1) — up to ${fmt(h[49],2)} cycles here — and the 2-D FFT defocuses them (dirty peak ${fmt(h[10],3)} instead of ~1, residual rms ${sci(h[12])}). This is why LOFAR/MWA imaging is hard. Turn w-term correction on.`;
+  if(h[48] > 0.1 && h[51] > 0.5) msg += ` <b>w-term correction on:</b> CLEAN subtracts the exact position-dependent PSF (radial bins of the w phase), refocusing off-axis sources: residual rms ${sci(h[12])}, dynamic range ${fmt(h[16],0)}. Real imagers do this in the gridding step (w-projection) or by faceting; the minor-cycle version here is equivalent for component subtraction.`;
+  if(Math.abs(R.rm) >= 20 && h[47] > 1) msg += ` <b>Faraday rotation:</b> EVPA rotates as χ₀ + RM·λ² across the band, so channel-averaged Q/U partially cancel — depolarization factor ${fmt(h[55],2)} here, pol fraction at the peak only ${fmt(h[52]*100,1)}%. RM synthesis (the Faraday spectrum panel) un-rotates each channel and recovers the peak at φ ≈ ${fmt(h[54],0)} rad/m². Push RM to 300 and watch the peak alias — λ² sampling has a Nyquist limit too.`;
+  if(R.leak > 0.1) msg += ` <b>Leakage:</b> ${fmt(R.leak,1)}% of Stokes I leaks into Q/U (D-terms), faking polarization at that level around bright sources — set polarization scale to 0 to see the pure instrumental signal.`;
+  if(R.pb > 0.5) msg += ` <b>Primary beam:</b> FWHM ${fmt(h[56],0)} synthesized beams — sources off-axis are attenuated (apparent sky), recovered ${fmt(h[14],2)} Jy vs PB-corrected ${fmt(h[60],2)} Jy. Flat-sky correction divides by the PB model and inflates edge noise.`;
+  if(R.pointing > 0.5) msg += R.acorr > 0.5
+    ? ` <b>A-projection on:</b> CLEAN subtracts the direction-dependent PSF (per-antenna beams with rotating pointing offsets), so residual rms ${fmt(h[12],4)} and dynamic range ${fmt(h[16],0)} recover despite ${fmt(R.pointing,0)}% pointing errors.`
+    : ` <b>Pointing errors:</b> each antenna's beam is offset by ~${fmt(R.pointing,0)}% of the PB and rotates with parallactic angle — a direction-dependent gain self-cal cannot fix. Residual rms ${fmt(h[12],4)}. Flip A-projection on.`;
+  if(R.moside > 1) msg += ` <b>Mosaic:</b> ${fmt(h[61],0)} pointings at ${fmt(R.mospacing,2)}×PB spacing, joint deconvolution with direction-dependent templates. Sensitivity at the sources is ${fmt(h[62],2)} (vs ${fmt(Math.exp(-4*Math.LN2*Math.pow(R.sep/2,2)/Math.pow(h[56],2)),2)} single-pointing) — overlapping beams flatten the field, at the cost of splitting the observing time ${fmt(h[61],0)} ways. Half-PB spacing is the Nyquist rule; widen it and sensitivity ripples appear between pointings.`;
+  if(R.iono > 1) msg += R.ionocorr > 1.5
+    ? ` <b>Facet calibration:</b> the screen is <i>estimated from the data</i> — other facets peeled, per-antenna phases solved per facet and time block against the CLEAN model, iterated twice. Flux recovers to ${fmt(h[14],2)} Jy without ever knowing the true screen; dynamic range stays below the known-screen bound because the model itself was smeared. This is how LOFAR actually images through the ionosphere.`
+    : R.ionocorr > 0.5
+    ? ` <b>DD correction on:</b> CLEAN templates carry the exact screen phase per direction bin (finer bins — the isoplanatic patch is only a few beams), recovering flux and dynamic range. In real life the screen is estimated from calibrators in facets, never known perfectly.`
+    : ` <b>Ionosphere:</b> a Kolmogorov TEC screen, phase ∝1/ν, pierce points shifting with direction and drifting with time. Coherence ${fmt(h[65],2)} — sources blur and wander differently across the field. Direction-independent self-cal helps only partially; flip DD correction on, or add channels and watch low-frequency channels suffer most.`;
+  if(R.rfi > 0.5) msg += R.rfiflag > 0.5
+    ? ` <b>Flagger on:</b> flagged ${fmt(h[68]*100,1)}% of visibilities (bad channel + burst steps + sigma clip). Score trades dynamic range against data thrown away — try thresholds 2σ to 10σ and find the sweet spot; at lower RFI levels aggressive flagging costs more than it saves.`
+    : ` <b>RFI:</b> a ${fmt(R.rfi,0)} Jy narrowband transmitter in one channel plus impulsive bursts. Dynamic range has collapsed — flip the auto-flagger on and tune the threshold. Real arrays flag 10-50% of data this way (AOFlagger).`;
+  document.getElementById("rexplain").innerHTML = msg;
+}
+
+/* ---------- ligo ---------- */
+const LPRESETS = {
+  o1:     {arm:4, power:25,  mass:40, temp:293, coat:2.5, seis:0.35, sqdb:0, sqmode:0, sqloss:20},
+  o3:     {arm:4, power:55,  mass:40, temp:293, coat:1.4, seis:0.7, sqdb:3, sqmode:0, sqloss:15},
+  design: {arm:4, power:125, mass:40, temp:293, coat:1,   seis:1, sqdb:0, sqmode:1, sqloss:10},
+  aplus:  {arm:4, power:125, mass:40, temp:293, coat:0.35,seis:1.6, sqdb:10, sqmode:1, sqloss:10},
+  voyager:{arm:4, power:200, mass:200,temp:123, coat:0.3, seis:2, sqdb:10, sqmode:1, sqloss:5},
+  ce:     {arm:40,power:125, mass:100,temp:293, coat:0.5, seis:1.5, sqdb:10, sqmode:1, sqloss:5},
+};
+document.querySelectorAll("[data-lpreset]").forEach(b => b.addEventListener("click", () => {
+  const p = LPRESETS[b.dataset.lpreset];
+  setSlider(L,"arm",Math.log10(p.arm)); setSlider(L,"power",Math.log10(p.power));
+  setSlider(L,"mass",p.mass); setSlider(L,"temp",p.temp);
+  setSlider(L,"coat",Math.log10(p.coat)); setSlider(L,"seis",Math.log10(p.seis));
+  setSlider(L,"sqdb",p.sqdb); setSlider(L,"sqmode",p.sqmode); setSlider(L,"sqloss",p.sqloss);
+  scheduleLigo();
+}));
+const BPRESETS = {
+  gw150914:{m1:36,m2:29,dist:410}, bns:{m1:1.4,m2:1.4,dist:100},
+  gw170817:{m1:1.46,m2:1.27,dist:40}, nsbh:{m1:10,m2:1.4,dist:300},
+};
+document.querySelectorAll("[data-bpreset]").forEach(b => b.addEventListener("click", () => {
+  const p = BPRESETS[b.dataset.bpreset];
+  setSlider(L,"m1",p.m1); setSlider(L,"m2",p.m2); setSlider(L,"dist",Math.log10(p.dist));
+  scheduleLigo();
+}));
+
+let lTimer = null, lToken = 0;
+function scheduleLigo(){ clearTimeout(lTimer); lTimer = setTimeout(runLigo, 90); }
+async function runLigo(){
+  const token = ++lToken;
+  const a = [Math.pow(10,L.arm), Math.pow(10,L.power), L.mass, L.temp,
+             Math.pow(10,L.coat), Math.pow(10,L.seis), L.m1, L.m2, Math.pow(10,L.dist),
+             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota];
+  let flat;
+  if(wasm) flat = wasmFlat("interf_ligo", a);
+  else flat = await apiFlat("/api/ligo", {arm:a[0],power:a[1],mass:a[2],temp:a[3],
+    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16]});
+  if(token !== lToken) return;
+  drawLigo(flat);
+}
+const ASD_SERIES = [
+  ["total","#ffffff",2.6],["seismic","#ff6b6b",1.4],["suspension thermal","#ffb454",1.4],
+  ["coating thermal","#ffd93d",1.4],["radiation pressure","#5ec8ff",1.4],["shot noise","#b388ff",1.4],
+];
+function drawLigo(flat){
+  const h = flat.slice(0,48), nasd = h[17]|0, nwave = h[18]|0;
+  const asd = flat.slice(48, 48+7*nasd), wave = flat.slice(48+7*nasd, 48+7*nasd+3*nwave);
+  const sky = flat.slice(48+7*nasd+3*nwave);
+  document.getElementById("asdlegend").innerHTML =
+    ASD_SERIES.map(s=>`<span><span class="sw" style="background:${s[1]}"></span>${s[0]}</span>`).join("");
+  // ASD chart, log-log
+  const cv = document.getElementById("cv-asd"), g = cv.getContext("2d");
+  const W = cv.width, H = cv.height, padL=64, padR=14, padT=14, padB=34;
+  g.fillStyle = "#05070d"; g.fillRect(0,0,W,H);
+  const fx = f => padL + (Math.log10(f)-Math.log10(5))/(Math.log10(5000)-Math.log10(5))*(W-padL-padR);
+  const fy = a => padT + (Math.log10(1e-21)-Math.log10(a))/(Math.log10(1e-21)-Math.log10(1e-25))*(H-padT-padB);
+  g.strokeStyle = "#1d2742"; g.fillStyle = "#93a0bd"; g.font = "11px system-ui";
+  for(const f of [10,30,100,300,1000,3000]){
+    g.beginPath(); g.moveTo(fx(f),padT); g.lineTo(fx(f),H-padB); g.stroke();
+    g.fillText(f+" Hz", fx(f)-14, H-18);
+  }
+  for(let e=-21;e>=-25;e--){
+    const a = Math.pow(10,e);
+    g.beginPath(); g.moveTo(padL,fy(a)); g.lineTo(W-padR,fy(a)); g.stroke();
+    g.fillText("1e"+e, 14, fy(a)+4);
+  }
+  g.fillText("strain ASD /√Hz", padL, 12);
+  for(let s=0;s<6;s++){
+    g.strokeStyle = ASD_SERIES[s][1]; g.lineWidth = ASD_SERIES[s][2];
+    g.beginPath();
+    for(let i=0;i<nasd;i++){
+      const f = asd[7*i], a = Math.max(asd[7*i+1+s], 1e-26);
+      const x = fx(f), y = Math.max(padT, Math.min(H-padB, fy(a)));
+      i===0 ? g.moveTo(x,y) : g.lineTo(x,y);
+    }
+    g.stroke();
+  }
+  g.lineWidth = 1;
+  // waveform
+  const cw = document.getElementById("cv-wave"), gw = cw.getContext("2d");
+  gw.fillStyle = "#05070d"; gw.fillRect(0,0,cw.width,cw.height);
+  let hmax = 0, tmin = 0;
+  for(let i=0;i<nwave;i++){ hmax = Math.max(hmax,Math.abs(wave[3*i+1])); tmin = Math.min(tmin,wave[3*i]); }
+  gw.strokeStyle = "#26304d";
+  gw.beginPath(); gw.moveTo(0,cw.height/2); gw.lineTo(cw.width,cw.height/2); gw.stroke();
+  gw.strokeStyle = "#5ec8ff"; gw.lineWidth = 1.6; gw.beginPath();
+  for(let i=0;i<nwave;i++){
+    const x = (wave[3*i]-tmin)/(-tmin+0.001)*(cw.width-20)+10;
+    const y = cw.height/2 - (hmax>0?wave[3*i+1]/hmax:0)*(cw.height/2-14);
+    i===0 ? gw.moveTo(x,y) : gw.lineTo(x,y);
+  }
+  gw.stroke(); gw.lineWidth = 1;
+  gw.fillStyle = "#93a0bd"; gw.font = "11px system-ui";
+  gw.fillText(fmt(tmin,2)+" s", 10, cw.height-8);
+  gw.fillText("merger →", cw.width-70, cw.height-8);
+  gw.fillText("h peak "+sci(h[9]), 10, 16);
+
+  // sky map: network response grid 72x36 + detectors + source
+  const cs = document.getElementById("cv-sky"), gs = cs.getContext("2d");
+  const SW = cs.width, SH = cs.height;
+  let gmax = 0.001; for(const v of sky) gmax = Math.max(gmax, v);
+  for(let iy=0;iy<36;iy++) for(let ix=0;ix<72;ix++){
+    const v = sky[iy*72+ix]/gmax;
+    gs.fillStyle = `rgb(${10+v*40|0},${16+v*90|0},${34+v*190|0})`;
+    gs.fillRect(ix*SW/72, iy*SH/36, SW/72+1, SH/36+1);
+  }
+  const dets = [[46.45,-119.41,"H"],[30.56,-90.77,"L"],[43.63,10.50,"V"],[36.41,137.31,"K"],[19.61,77.03,"I"]];
+  gs.font = "bold 15px system-ui";
+  dets.forEach((d,i)=>{
+    const x = (d[1]+180)/360*SW, y = (90-d[0])/180*SH;
+    gs.fillStyle = i < h[25] ? "#ffd93d" : "#5a6480";
+    gs.beginPath(); gs.arc(x,y,5,0,7); gs.fill();
+    gs.fillText(d[2]+" "+fmt(h[28+i],0), x+8, y+5);
+  });
+  const sx = (L.srclon+180)/360*SW, sy = (90-L.srclat)/180*SH;
+  gs.strokeStyle = "#ff6b6b"; gs.lineWidth = 2.4;
+  gs.beginPath();
+  gs.moveTo(sx-10,sy-10); gs.lineTo(sx+10,sy+10);
+  gs.moveTo(sx+10,sy-10); gs.lineTo(sx-10,sy+10);
+  gs.stroke(); gs.lineWidth = 1;
+  gs.fillStyle = "#93a0bd"; gs.font = "11px system-ui";
+  gs.fillText("network response (bright = sensitive), ✕ source, labels = per-detector SNR", 10, SH-10);
+
+  statCards(document.getElementById("lstats"), [
+    ["Best ASD", sci(h[0]), "/√Hz @ "+fmt(h[1],0)+" Hz"],
+    ["BNS range", fmt(h[4],0), "Mpc"],
+    ["BNS horizon", fmt(h[3],0), "Mpc"],
+    ["SNR this binary", fmt(h[5],1), "1 detector"],
+    ["Chirp mass", fmt(h[6],1), "M☉"],
+    ["f ISCO", fmt(h[8],0), "Hz"],
+    ["Arm circulating power", fmt(h[11],0), "kW"],
+    ["Displacement noise", sci(h[15]), "m/√Hz"],
+    ...(L.sqdb > 0.1 ? [["Effective squeezing", fmt(h[21],1), "dB"],["BNS range gain", (h[23]>=0?"+":"")+fmt(h[23],1), "%"]] : []),
+    ["Network SNR", fmt(h[26],1), fmt(h[25],0)+" detectors"],
+    ["90% sky area", h[27] > 5000 ? "ring" : fmt(h[27],0), h[27] > 5000 ? "timing only" : "deg²"],
+  ]);
+  let msg = `Sensitivity bottoms out at <b>${sci(h[0])} /√Hz near ${fmt(h[1],0)} Hz</b> — a displacement of ${sci(h[15])} m/√Hz, about 1/1000 of a proton radius. A 1.4+1.4 M☉ binary is visible (SNR 8, averaged over sky and orientation) to <b>${fmt(h[4],0)} Mpc</b>; optimally oriented, ${fmt(h[3],0)} Mpc. This binary gives SNR <b>${fmt(h[5],1)}</b> in one detector${h[5]>=8?" — a detection":" — below the usual SNR ≈ 8 threshold"}.`;
+  msg += ` Try the power slider: shot noise (purple, high f) falls as 1/√P while radiation pressure (blue, low f) grows as √P — the standard quantum limit trade-off.`;
+  if(L.sqdb > 0.1) msg += L.sqmode > 0.5
+    ? ` <b>Frequency-dependent squeezing:</b> a filter cavity rotates the squeeze ellipse with frequency, so shot noise <i>and</i> radiation pressure both drop — effective ${fmt(h[21],1)} dB after ${fmt(L.sqloss,0)}% optical loss, BNS range ${fmt(h[23],0)}% farther (${fmt(h[22],0)} → ${fmt(h[4],0)} Mpc). Loss is the ceiling: past ~10 dB injected, vacuum leaking in eats the gains.`
+    : ` <b>Fixed phase squeezing</b> (O3 style): shot noise drops but radiation pressure is anti-squeezed up at low f — BNS range still gains ${fmt(h[23],0)}%, but a heavy low-frequency binary like GW150914 <i>loses</i> SNR. That trade is exactly why O4 added the filter cavity.`;
+  else msg += ` Then add squeezed light: fixed phase squeezing (O3) trades low-f for high-f, frequency-dependent squeezing (O4/A+) wins both. Longer arms help everywhere at once, which is why Cosmic Explorer wants 40 km.`;
+  msg += ` <b>Network:</b> per-detector SNR H ${fmt(h[28],0)} L ${fmt(h[29],0)} V ${fmt(h[30],0)}${h[25]>3?" K "+fmt(h[31],0):""}${h[25]>4?" I "+fmt(h[32],0):""} → network ${fmt(h[26],0)}, arrival delays spread over ${fmt(Math.max(...h.slice(33,33+h[25]))-Math.min(...h.slice(33,33+h[25])),1)} ms. ` + (h[25] < 3
+    ? `With fewer than three detectors timing gives only a <b>ring</b> on the sky (amplitude ratios narrow it somewhat in practice) — this is why Virgo joining turned GW170817 into a 28 deg² patch instead of a ring.`
+    : `Timing triangulation (Fisher, σ<sub>t</sub>=1/(2πρσ<sub>f</sub>), arrival time marginalised) localizes to <b>${fmt(h[27],0)} deg²</b> at 90%. Move the source into a network blind spot or edge-on (ι=90°) and watch both SNR and area degrade.`);
+  document.getElementById("lexplain").innerHTML = msg;
+}
+
+/* ---------- tabs / boot ---------- */
+const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo");
+tabR.addEventListener("click", () => {
+  tabR.classList.add("on"); tabL.classList.remove("on");
+  document.getElementById("sec-radio").style.display = "";
+  document.getElementById("sec-ligo").style.display = "none";
+  scheduleRadio();
+});
+tabL.addEventListener("click", () => {
+  tabL.classList.add("on"); tabR.classList.remove("on");
+  document.getElementById("sec-ligo").style.display = "";
+  document.getElementById("sec-radio").style.display = "none";
+  scheduleLigo();
+});
+loadWasm().then(() => { runRadio(); });
+</script>
+</body>
+</html>

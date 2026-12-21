@@ -1,0 +1,116 @@
+//! Hand-written WASM exports: zero imports, no wasm-bindgen.
+//! Call `interf_radio(...)` / `interf_ligo(...)`, then read `interf_len()`
+//! f64 values from the returned pointer (layouts: flatten_radio/flatten_ligo).
+
+use crate::ligo::{flatten_ligo, simulate_ligo, LigoInput};
+use crate::{flatten_radio, simulate_radio, RadioInput};
+
+static mut BUFFER: [f64; 262144] = [0.0; 262144];
+static mut LEN: usize = 0;
+
+fn store(flat: Vec<f64>) -> *const f64 {
+    unsafe {
+        let buf = std::ptr::addr_of_mut!(BUFFER);
+        let n = flat.len().min((*buf).len());
+        std::ptr::copy_nonoverlapping(flat.as_ptr(), (*buf).as_mut_ptr(), n);
+        *std::ptr::addr_of_mut!(LEN) = n;
+        (*buf).as_ptr()
+    }
+}
+
+/// # Safety
+/// Single-threaded WASM; pointer valid until the next call.
+#[no_mangle]
+pub extern "C" fn interf_radio(
+    array: f64, sky: f64, sep: f64, hours: f64, dec: f64, lat: f64,
+    freq_ghz: f64, baseline_km: f64, robust: f64, taper: f64,
+    clean_iter: f64, clean_gain: f64, phase_err: f64, amp_err: f64,
+    sefd: f64, bw_mhz: f64, missing: f64, dl: f64, seed: f64,
+    selfcal_rounds: f64, selfcal_amp: f64, solint_steps: f64,
+    clean_mode: f64, nchan: f64, bw_frac: f64, field_deg: f64, w_correct: f64,
+    rm_global: f64, pol_scale: f64, leakage_pct: f64,
+    pb_beams: f64, pointing_pct: f64, a_correct: f64, pb_correct: f64,
+    mosaic_side: f64, mosaic_spacing: f64, iono_deg: f64, iono_correct: f64,
+    rfi_level: f64, rfi_flag: f64, rfi_thresh: f64,
+) -> *const f64 {
+    let inp = RadioInput {
+        array: array as usize,
+        sky: sky as usize,
+        sep_beams: sep,
+        hours,
+        dec_deg: dec,
+        lat_deg: lat,
+        freq_ghz,
+        baseline_km,
+        robust,
+        taper,
+        clean_iter,
+        clean_gain,
+        phase_err_deg: phase_err,
+        amp_err_pct: amp_err,
+        sefd_jy: sefd,
+        bw_mhz,
+        missing_frac: missing,
+        dl_beams: dl,
+        seed,
+        selfcal_rounds,
+        selfcal_amp,
+        solint_steps,
+        clean_mode,
+        nchan,
+        bw_frac,
+        field_deg,
+        w_correct,
+        rm_global,
+        pol_scale,
+        leakage_pct,
+        pb_beams,
+        pointing_pct,
+        a_correct,
+        pb_correct,
+        mosaic_side,
+        mosaic_spacing,
+        iono_deg,
+        iono_correct,
+        rfi_level,
+        rfi_flag,
+        rfi_thresh,
+    };
+    store(flatten_radio(&simulate_radio(&inp)))
+}
+
+/// # Safety
+/// Single-threaded WASM; pointer valid until the next call.
+#[no_mangle]
+pub extern "C" fn interf_ligo(
+    arm_km: f64, power_w: f64, mirror_kg: f64, temp_k: f64,
+    coating_loss: f64, seismic_iso: f64, m1: f64, m2: f64, distance_mpc: f64,
+    squeeze_db: f64, squeeze_mode: f64, squeeze_loss_pct: f64,
+    network: f64, src_lat: f64, src_lon: f64, psi_deg: f64, iota_deg: f64,
+) -> *const f64 {
+    let inp = LigoInput {
+        arm_km,
+        power_w,
+        mirror_kg,
+        temp_k,
+        coating_loss,
+        seismic_iso,
+        m1,
+        m2,
+        distance_mpc,
+        squeeze_db,
+        squeeze_mode,
+        squeeze_loss_pct,
+        network,
+        src_lat,
+        src_lon,
+        psi_deg,
+        iota_deg,
+    };
+    store(flatten_ligo(&simulate_ligo(&inp)))
+}
+
+#[no_mangle]
+pub extern "C" fn interf_len() -> usize {
+    unsafe { *std::ptr::addr_of!(LEN) }
+}
