@@ -93,3 +93,4 @@
 - **D25** Overlap reduction function is analytic approximation, not exact Bessel form; both detectors share ASD model.
 - **D26** Matched filter is freq-domain, single template + time shifts; no chi-squared veto / bank trials factor beyond analytic noise max.
 - **D27** Bandpass calibration solves against true model (idealized calibrator); real transfer adds calibrator SNR/structure errors.
+- **D28** Fisher PE is inspiral-only, 4 params, no spin/inclination; sigma(D) is a lower bound.

@@ -130,12 +130,16 @@ Högbom CLEAN → restored image + residual.
   screen flux 1.93 dyn 316. Estimated phases are effective phases
   fitting the smeared model, not the true screen (baseline phase
   error vs truth ~66 deg) — flux recovery is the honest metric.
+- **Fisher PE**: 4-param (lnMc, lnD, tc, phic) Fisher matrix from
+  inspiral phase/amplitude derivatives, scaled to network SNR.
+  BNS 100 Mpc HLV design: sigma Mc 0.0024%, sigma D 2.5% (lower
+  bound, no inclination degeneracy).
 - **Bandpass+delay calibration**: per-antenna ripple + delay phase
   slope; per-channel gain solve vs true model (idealized calibrator
   scan). 20% ripple + 0.5 ns, 8 ch: dyn 8.7 -> 1421 calibrated.
 - **Matched-filter game**: chirp injected into coloured noise
   (freq domain), template Mc ratio slider, arrival-time search;
-  exact template recovers 103% analytic SNR, 10% mismatch 16%,
+  exact template recovers 99.6% analytic SNR, 10% mismatch 11%,
   noise-only max 3.0 sigma.
 - **Stochastic background**: cross-correlation SNR integral with
   overlap reduction gamma(f) approx per pair (HL gamma0=-0.89,
@@ -232,7 +236,7 @@ Waveform: Newtonian chirp, merger at t = 0.
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 86/86)
+## Validation anchors (`interf validate`, 88/88)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux

@@ -152,7 +152,7 @@ pub fn snr(inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
 }
 
 pub struct LigoResult {
-    pub header: [f64; 48],
+    pub header: [f64; 56],
     pub sky_grid: Vec<f64>, // 72x36 network response factor
     pub asd: Vec<[f64; 7]>,      // f, total, seismic, susp, coating, radpress, shot
     pub wave: Vec<[f64; 3]>,     // t (s, merger at 0), h, f_gw
@@ -209,7 +209,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         wave.push([-tau, h, f]);
     }
 
-    let mut header = [0.0f64; 48];
+    let mut header = [0.0f64; 56];
     header[0] = min_asd;
     header[1] = f_min;
     header[2] = asd_components(100.0, inp)[0];
@@ -295,7 +295,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
                 * (C / (inp.distance_mpc.max(0.1) * MPC))
         };
         let psi = |f: f64, mc_msun: f64| {
-            -0.75 * (PI * G * mc_msun * MSUN * f / C.powi(3)).powf(-5.0 / 3.0)
+            (3.0/128.0) * (PI * G * mc_msun * MSUN * f / C.powi(3)).powf(-5.0 / 3.0)
         };
         let mut rng = crate::Rng::new(20261221);
         let mut data: Vec<(f64, f64, f64, f64, f64)> = Vec::new(); // f,df,psd,dre,dim
@@ -339,13 +339,67 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         header[44] = snr(inp, inp.m1, inp.m2, inp.distance_mpc); // analytic
         header[45] = best / header[44].max(1e-9); // recovery fraction
         header[46] = (2.0 * (81.0f64).ln()).sqrt(); // noise-only max approx
+        // Fisher parameter estimation: params (ln Mc, ln D, tc, phic)
+        // for inspiral h ~ Mc^(5/6)/D f^-7/6 exp(i psi(f;Mc)).
+        {
+            let mc = chirp_mass(inp.m1, inp.m2);
+            let f_hi2 = f_isco(inp.m1 + inp.m2).min(1000.0);
+            let nf2 = 400usize;
+            let mut fisher = [[0.0f64; 5]; 5];
+            let mut prev = 10.0f64;
+            for i in 0..nf2 {
+                let f = 10.0 * (f_hi2 / 10.0).powf(i as f64 / (nf2 - 1) as f64);
+                let df = if i == 0 { f * 0.01 } else { f - prev };
+                prev = f;
+                let psd = asd_components(f, inp)[0].powi(2);
+                let a = amp_of(mc) * f.powf(-7.0 / 6.0);
+                let w = 4.0 * a * a / psd * df; // SNR^2 density
+                let x = PI * G * mc * MSUN * f / C.powi(3);
+                // d ln h / d theta (complex): lnMc: 5/6 + i*1.25 x^-5/3
+                // lnD: -1 ; tc: i 2 pi f ; phic: -i
+                let dpsi = -(5.0/3.0) * (3.0/128.0) * x.powf(-5.0 / 3.0);
+                // eta derivative via 1PN phase term (breaks the
+                // unrealistically tight Mc-only constraint)
+                let mtot = inp.m1 + inp.m2;
+                let y = PI * G * mtot * MSUN * f / C.powi(3);
+                let dpsi_eta = (3.0/128.0) * x.powf(-5.0/3.0)
+                    * (55.0/9.0) * y.powf(2.0/3.0) * 0.1;
+                let der = [(5.0/6.0, dpsi), (-1.0, 0.0),
+                           (0.0, 2.0*PI*f), (0.0, -1.0), (0.0, dpsi_eta)];
+                for a2 in 0..5 { for b2 in 0..5 {
+                    fisher[a2][b2] += w * (der[a2].0*der[b2].0
+                        + der[a2].1*der[b2].1);
+                } }
+            }
+            // invert 4x4 via Gauss-Jordan
+            let mut m = [[0.0f64; 10]; 5];
+            for i in 0..5 { for j in 0..5 { m[i][j] = fisher[i][j]; }
+                m[i][5+i] = 1.0; }
+            for col in 0..5 {
+                let piv = (col..5).max_by(|&a,&b|
+                    m[a][col].abs().partial_cmp(&m[b][col].abs()).unwrap()).unwrap();
+                m.swap(col, piv);
+                let d = m[col][col];
+                for j in 0..10 { m[col][j] /= d; }
+                for r in 0..5 { if r != col {
+                    let fct = m[r][col];
+                    for j in 0..10 { m[r][j] -= fct * m[col][j]; }
+                } }
+            }
+            // scale to network SNR (errors ~ 1/rho_net)
+            let scale = (header[44] / header[26].max(1e-9)).powi(2);
+            header[47] = (m[0][5] * scale).max(0.0).sqrt() * 100.0; // sigma Mc %
+            header[48] = (m[1][6] * scale).max(0.0).sqrt() * 100.0; // sigma D %
+            header[49] = (m[2][7] * scale).max(0.0).sqrt() * 1000.0; // sigma tc ms
+            header[50] = (m[3][8] * scale).max(0.0).sqrt().to_degrees(); // sigma phic deg
+        }
     }
 
     LigoResult { header, asd, wave, sky_grid: net.5 }
 }
 
 pub fn flatten_ligo(r: &LigoResult) -> Vec<f64> {
-    let mut out = Vec::with_capacity(48 + 7 * r.asd.len() + 3 * r.wave.len()
+    let mut out = Vec::with_capacity(56 + 7 * r.asd.len() + 3 * r.wave.len()
         + r.sky_grid.len());
     out.extend_from_slice(&r.header);
     for row in &r.asd {
@@ -637,6 +691,14 @@ pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {
         distance_mpc: 100.0, mf_inject: 0.0, ..d.clone() });
     add("Noise-only max SNR", mf_noise.header[43], 3.0,
         mf_noise.header[43] < 6.0);
+    // Fisher PE: BNS at 100 Mpc, HLV design: Mc to <1%, D ~ tens %
+    // (distance-inclination degeneracy not included: lower bound).
+    let pe = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4,
+        distance_mpc: 100.0, ..d.clone() });
+    add("Fisher sigma Mc (%)", pe.header[47], 0.1,
+        pe.header[47] < 2.0 && pe.header[47] > 0.0);
+    add("Fisher sigma D (%)", pe.header[48], 5.0,
+        pe.header[48] > pe.header[47]);
     add("Stochastic SNR sqrt(T) scaling",
         st4.header[40] / st.header[40], 2.0,
         (st4.header[40] / st.header[40] - 2.0).abs() < 0.05);

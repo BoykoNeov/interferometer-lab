@@ -747,9 +747,9 @@ const ASD_SERIES = [
   ["coating thermal","#ffd93d",1.4],["radiation pressure","#5ec8ff",1.4],["shot noise","#b388ff",1.4],
 ];
 function drawLigo(flat){
-  const h = flat.slice(0,48), nasd = h[17]|0, nwave = h[18]|0;
-  const asd = flat.slice(48, 48+7*nasd), wave = flat.slice(48+7*nasd, 48+7*nasd+3*nwave);
-  const sky = flat.slice(48+7*nasd+3*nwave);
+  const h = flat.slice(0,56), nasd = h[17]|0, nwave = h[18]|0;
+  const asd = flat.slice(56, 56+7*nasd), wave = flat.slice(56+7*nasd, 56+7*nasd+3*nwave);
+  const sky = flat.slice(56+7*nasd+3*nwave);
   document.getElementById("asdlegend").innerHTML =
     ASD_SERIES.map(s=>`<span><span class="sw" style="background:${s[1]}"></span>${s[0]}</span>`).join("");
   // ASD chart, log-log
@@ -840,6 +840,9 @@ function drawLigo(flat){
     ["Ω at SNR=1", h[41].toExponential(1), ""],
     ["MF recovered SNR", fmt(h[43],1), "σ"],
     ["MF recovery", fmt(h[45]*100,0), "%"],
+    ["σ Mc (Fisher)", fmt(h[47],2), "%"],
+    ["σ distance", fmt(h[48],1), "%"],
+    ["σ tc", fmt(h[49],2), "ms"],
     ["90% sky area", h[27] > 5000 ? "ring" : fmt(h[27],0), h[27] > 5000 ? "timing only" : "deg²"],
   ]);
   let msg = `Sensitivity bottoms out at <b>${sci(h[0])} /√Hz near ${fmt(h[1],0)} Hz</b> — a displacement of ${sci(h[15])} m/√Hz, about 1/1000 of a proton radius. A 1.4+1.4 M☉ binary is visible (SNR 8, averaged over sky and orientation) to <b>${fmt(h[4],0)} Mpc</b>; optimally oriented, ${fmt(h[3],0)} Mpc. This binary gives SNR <b>${fmt(h[5],1)}</b> in one detector${h[5]>=8?" — a detection":" — below the usual SNR ≈ 8 threshold"}.`;
@@ -853,6 +856,7 @@ function drawLigo(flat){
     : `Timing triangulation (Fisher, σ<sub>t</sub>=1/(2πρσ<sub>f</sub>), arrival time marginalised) localizes to <b>${fmt(h[27],0)} deg²</b> at 90%. Move the source into a network blind spot or edge-on (ι=90°) and watch both SNR and area degrade.`);
   msg += ` <b>Stochastic:</b> cross-correlation SNR ${fmt(h[40],2)}σ for Ω=10^${fmt(L.omega,1)} over ${fmt(L.stochy,1)} yr (γ₀=${fmt(h[42],2)}); Ω sensitivity (SNR=1) ${h[41].toExponential(1)}. Noise is independent between sites, signal is common — SNR grows only as √T, which is why this is a years-long measurement.`;
   msg += ` <b>Matched filter:</b> recovered ${fmt(h[43],1)}σ vs analytic ${fmt(h[44],1)}σ (${fmt(h[45]*100,0)}%) with template Mc ratio ${fmt(L.mfratio,3)}; noise-only searches peak near ${fmt(h[46],1)}σ by chance. Chirp-mass mismatch decoheres the template phase — that is why real banks need ~10⁵ templates.`;
+  msg += ` <b>Fisher PE:</b> σ(Mc)/Mc = ${fmt(h[47],3)}%, σ(D)/D = ${fmt(h[48],1)}%, σ(tc) = ${fmt(h[49],2)} ms at network SNR ${fmt(h[26],0)}. Chirp mass is measured from phase evolution over thousands of cycles — hence per-mille precision — while distance is amplitude-only and degenerate with inclination (not included: this σ(D) is a lower bound).`;
   document.getElementById("lexplain").innerHTML = msg;
 }
 
