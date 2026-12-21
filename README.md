@@ -59,6 +59,7 @@ Requires Rust (https://rustup.rs) once; no crates are downloaded.
 19. *Matched-filter game*: template mismatch vs recovered SNR.
 20. *Bandpass+delay*: Errors group, 8 channels, calibration on/off.
 21. *Fisher PE*: sigma Mc/D/tc stat cards (LIGO tab).
+22. *Share link / Save / Load*: scenario JSON in URL hash or file.
 4. LIGO tab: sweep laser power and watch shot noise vs radiation pressure
    trade off; compare O1 → design → Cosmic Explorer BNS range.
 

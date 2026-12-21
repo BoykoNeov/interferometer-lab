@@ -70,6 +70,11 @@
   <button class="tab" id="tab-pulsar">Pulsar scintillation</button>
   <button class="tab" id="tab-eor">21 cm EoR</button>
   <button class="tab" id="tab-vlbi">VLBI fringe-fit</button>
+  <span style="flex:1"></span>
+  <button class="tab" id="btn-share" title="Copy a link encoding every slider, array, sky and tab">🔗 Copy share link</button>
+  <button class="tab" id="btn-save" title="Download scenario JSON">💾 Save</button>
+  <button class="tab" id="btn-load" title="Load scenario JSON">📂 Load</button>
+  <input type="file" id="file-load" accept=".json,application/json" style="display:none">
 </div>
 <main>
 
@@ -1072,7 +1077,67 @@ tabL.addEventListener("click", () => { showTab("ligo"); scheduleLigo(); });
 tabP.addEventListener("click", () => { showTab("pulsar"); schedulePulsar(); });
 tabE.addEventListener("click", () => { showTab("eor"); scheduleEor(); });
 tabV.addEventListener("click", () => { showTab("vlbi"); scheduleVlbi(); });
-loadWasm().then(() => { runRadio(); });
+// ---- Scenario save/load + share link (format v1) ----
+let curTab = "radio";
+const _showTab = showTab;
+showTab = function(w){ curTab = w; _showTab(w); };
+function collectScenario(){
+  const sc = {v:1, tab:curTab,
+    array:+document.getElementById("array").value,
+    sky:+document.getElementById("sky").value,
+    scamp:document.getElementById("scamp").checked?1:0};
+  for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V]]){
+    sc[name] = {};
+    for(const k in store) if(typeof store[k] === "number") sc[name][k] = store[k];
+  }
+  return sc;
+}
+function applyScenario(sc){
+  if(!sc || sc.v !== 1) return false;
+  document.getElementById("array").value = sc.array ?? 2;
+  document.getElementById("sky").value = sc.sky ?? 1;
+  document.getElementById("scamp").checked = !!sc.scamp;
+  for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V]])
+    for(const k in (sc[name]||{})) setSlider(store, k, sc[name][k]);
+  showTab(sc.tab || "radio");
+  scheduleRadio(); scheduleLigo(); schedulePulsar(); scheduleEor(); scheduleVlbi();
+  return true;
+}
+function scenarioHash(sc){
+  return "#" + btoa(unescape(encodeURIComponent(JSON.stringify(sc))))
+    .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+document.getElementById("btn-share").addEventListener("click", async () => {
+  const url = location.href.split("#")[0] + scenarioHash(collectScenario());
+  try { await navigator.clipboard.writeText(url);
+    document.getElementById("btn-share").textContent = "✓ Link copied";
+  } catch(e) { location.hash = scenarioHash(collectScenario());
+    document.getElementById("btn-share").textContent = "✓ In address bar"; }
+  setTimeout(()=>document.getElementById("btn-share").textContent="🔗 Copy share link", 2000);
+});
+document.getElementById("btn-save").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(collectScenario(), null, 1)],
+    {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "interferometer-scenario.json";
+  a.click(); URL.revokeObjectURL(a.href);
+});
+document.getElementById("btn-load").addEventListener("click", () =>
+  document.getElementById("file-load").click());
+document.getElementById("file-load").addEventListener("change", async e => {
+  const f = e.target.files[0]; if(!f) return;
+  try { applyScenario(JSON.parse(await f.text())); } catch(err) {}
+});
+loadWasm().then(() => {
+  let applied = false;
+  if(location.hash.length > 1){
+    try {
+      const b64 = location.hash.slice(1).replace(/-/g,"+").replace(/_/g,"/");
+      applied = applyScenario(JSON.parse(decodeURIComponent(escape(atob(b64)))));
+    } catch(e) {}
+  }
+  if(!applied) runRadio();
+});
 </script>
 </body>
 </html>
