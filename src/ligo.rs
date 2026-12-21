@@ -34,6 +34,9 @@ pub struct LigoInput {
     pub src_lon: f64,       // sub-source longitude, deg
     pub psi_deg: f64,       // polarization angle
     pub iota_deg: f64,      // inclination (0 face-on, 90 edge-on)
+    pub omega_log10: f64,   // stochastic background Omega_GW at 25 Hz
+    pub stoch_years: f64,   // cross-correlation integration, years
+    pub stoch_pair: f64,    // 0 HL, 1 HV, 2 LV, 3 colocated
 }
 
 impl Default for LigoInput {
@@ -56,6 +59,9 @@ impl Default for LigoInput {
             src_lon: 60.0,
             psi_deg: 0.0,
             iota_deg: 30.0,
+            omega_log10: -8.0,
+            stoch_years: 1.0,
+            stoch_pair: 0.0,
         }
     }
 }
@@ -246,6 +252,31 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     }
     header[38] = 72.0;
     header[39] = 36.0;
+    // Stochastic background cross-correlation:
+    // SNR^2 = 2T (3H0^2/10pi^2)^2 int gamma^2 Omega^2/(f^6 P1 P2) df
+    let (gamma0, f_zero) = match inp.stoch_pair as i32 {
+        1 => (-0.25, 45.0), 2 => (-0.25, 45.0), 3 => (1.0, 1.0e9),
+        _ => (-0.89, 64.0),
+    };
+    let omega = 10f64.powf(inp.omega_log10);
+    let h0 = 2.27e-18; // 70 km/s/Mpc in Hz
+    let pref = 3.0 * h0 * h0 / (10.0 * PI * PI);
+    let mut integ = 0.0;
+    let nf = 400;
+    for i in 0..nf {
+        let f = 10.0 * (50.0f64).powf(i as f64 / (nf - 1) as f64);
+        let df = f * (50.0f64).ln() / (nf - 1) as f64;
+        let gamma = gamma0 * (1.0 - (f / f_zero).powi(2))
+            * (-(f / 150.0).powi(2)).exp();
+        let psd = asd_components(f, inp)[0].powi(2);
+        integ += gamma * gamma * omega * omega
+            / (f.powi(6) * psd * psd) * df;
+    }
+    let t_sec = inp.stoch_years.max(0.01) * 3.156e7;
+    let stoch_snr = (2.0 * t_sec * pref * pref * integ).sqrt();
+    header[40] = stoch_snr;
+    header[41] = omega / stoch_snr.max(1e-12); // Omega at SNR=1
+    header[42] = gamma0;
 
     LigoResult { header, asd, wave, sky_grid: net.5 }
 }
@@ -523,5 +554,14 @@ pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {
         hl.header[27] > 5000.0);
     add("H-L delay difference (ms)", (hlv.header[33] - hlv.header[34]).abs(),
         0.58, (hlv.header[33] - hlv.header[34]).abs() < 10.1);
+    // Stochastic: Omega=1e-8, HL, 1 yr at design: SNR order unity;
+    // SNR scales sqrt(T) and linearly in Omega.
+    let st = simulate_ligo(&d);
+    add("Stochastic SNR Omega=1e-8 HL 1yr", st.header[40], 1.0,
+        (0.1..20.0).contains(&st.header[40]));
+    let st4 = simulate_ligo(&LigoInput { stoch_years: 4.0, ..d.clone() });
+    add("Stochastic SNR sqrt(T) scaling",
+        st4.header[40] / st.header[40], 2.0,
+        (st4.header[40] / st.header[40] - 2.0).abs() < 0.05);
     out
 }

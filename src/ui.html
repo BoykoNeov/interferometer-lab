@@ -380,6 +380,10 @@ makeSliders(document.getElementById("lsliders"), [
   {key:"srclon", help:"Sub-source longitude; move into blind spots to see SNR collapse.",label:"Source longitude", min:-180, max:180, step:1, val:60, fmt:v=>fmt(v,0)+"°"},
   {key:"psi", help:"Polarization angle rotates F+/F× response.",   label:"Polarization angle ψ", min:0, max:180, step:5, val:0, fmt:v=>fmt(v,0)+"°"},
   {key:"iota", help:"0 face-on (both polarizations), 90 edge-on (plus only, weaker).",  label:"Inclination ι", min:0, max:90, step:5, val:30, fmt:v=>fmt(v,0)+"°"},
+  {group:"Stochastic background", open:false, help:"Cross-correlate two detectors: signal common, noise independent. SNR grows sqrt(T)."},
+  {key:"omega", help:"Omega_GW at 25 Hz; current limits ~1e-9, astrophysical ~1e-9.", label:"Ω_GW (log10)", min:-11, max:-6, step:0.1, val:-8, fmt:v=>"10^"+fmt(v,1)},
+  {key:"stochy", help:"Cross-correlation integration time.", label:"Integration", min:0.1, max:10, step:0.1, val:1, fmt:v=>fmt(v,1)+" yr"},
+  {key:"pair", help:"Detector pair: overlap reduction gamma(f) differs; colocated = 1.", label:"Pair", min:0, max:3, step:1, val:0, fmt:v=>["H–L","H–V","L–V","colocated"][v|0]},
 ], L, () => scheduleLigo());
 
 /* ---------- radio ---------- */
@@ -723,11 +727,11 @@ async function runLigo(){
   const token = ++lToken;
   const a = [Math.pow(10,L.arm), Math.pow(10,L.power), L.mass, L.temp,
              Math.pow(10,L.coat), Math.pow(10,L.seis), L.m1, L.m2, Math.pow(10,L.dist),
-             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota];
+             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota, L.omega, L.stochy, L.pair];
   let flat;
   if(wasm) flat = wasmFlat("interf_ligo", a);
   else flat = await apiFlat("/api/ligo", {arm:a[0],power:a[1],mass:a[2],temp:a[3],
-    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16]});
+    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16],omega:a[17],stochy:a[18],pair:a[19]});
   if(token !== lToken) return;
   drawLigo(flat);
 }
@@ -825,6 +829,8 @@ function drawLigo(flat){
     ["Displacement noise", sci(h[15]), "m/√Hz"],
     ...(L.sqdb > 0.1 ? [["Effective squeezing", fmt(h[21],1), "dB"],["BNS range gain", (h[23]>=0?"+":"")+fmt(h[23],1), "%"]] : []),
     ["Network SNR", fmt(h[26],1), fmt(h[25],0)+" detectors"],
+    ["Stochastic SNR", fmt(h[40],2), "σ"],
+    ["Ω at SNR=1", h[41].toExponential(1), ""],
     ["90% sky area", h[27] > 5000 ? "ring" : fmt(h[27],0), h[27] > 5000 ? "timing only" : "deg²"],
   ]);
   let msg = `Sensitivity bottoms out at <b>${sci(h[0])} /√Hz near ${fmt(h[1],0)} Hz</b> — a displacement of ${sci(h[15])} m/√Hz, about 1/1000 of a proton radius. A 1.4+1.4 M☉ binary is visible (SNR 8, averaged over sky and orientation) to <b>${fmt(h[4],0)} Mpc</b>; optimally oriented, ${fmt(h[3],0)} Mpc. This binary gives SNR <b>${fmt(h[5],1)}</b> in one detector${h[5]>=8?" — a detection":" — below the usual SNR ≈ 8 threshold"}.`;
@@ -836,6 +842,7 @@ function drawLigo(flat){
   msg += ` <b>Network:</b> per-detector SNR H ${fmt(h[28],0)} L ${fmt(h[29],0)} V ${fmt(h[30],0)}${h[25]>3?" K "+fmt(h[31],0):""}${h[25]>4?" I "+fmt(h[32],0):""} → network ${fmt(h[26],0)}, arrival delays spread over ${fmt(Math.max(...h.slice(33,33+h[25]))-Math.min(...h.slice(33,33+h[25])),1)} ms. ` + (h[25] < 3
     ? `With fewer than three detectors timing gives only a <b>ring</b> on the sky (amplitude ratios narrow it somewhat in practice) — this is why Virgo joining turned GW170817 into a 28 deg² patch instead of a ring.`
     : `Timing triangulation (Fisher, σ<sub>t</sub>=1/(2πρσ<sub>f</sub>), arrival time marginalised) localizes to <b>${fmt(h[27],0)} deg²</b> at 90%. Move the source into a network blind spot or edge-on (ι=90°) and watch both SNR and area degrade.`);
+  msg += ` <b>Stochastic:</b> cross-correlation SNR ${fmt(h[40],2)}σ for Ω=10^${fmt(L.omega,1)} over ${fmt(L.stochy,1)} yr (γ₀=${fmt(h[42],2)}); Ω sensitivity (SNR=1) ${h[41].toExponential(1)}. Noise is independent between sites, signal is common — SNR grows only as √T, which is why this is a years-long measurement.`;
   document.getElementById("lexplain").innerHTML = msg;
 }
 

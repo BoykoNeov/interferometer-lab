@@ -130,6 +130,9 @@ Högbom CLEAN → restored image + residual.
   screen flux 1.93 dyn 316. Estimated phases are effective phases
   fitting the smeared model, not the true screen (baseline phase
   error vs truth ~66 deg) — flux recovery is the honest metric.
+- **Stochastic background**: cross-correlation SNR integral with
+  overlap reduction gamma(f) approx per pair (HL gamma0=-0.89,
+  first zero 64 Hz); SNR ~ sqrt(T), Omega sensitivity reported.
 - **Feathering**: TP image (truth blurred by single-dish beam)
   Fourier-combined with CLEAN image, W=exp(-2pi^2 sigma_tp^2 k^2);
   halo flux 1.899/1.900 Jy feathered.
@@ -222,7 +225,7 @@ Waveform: Newtonian chirp, merger at t = 0.
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 78/78)
+## Validation anchors (`interf validate`, 80/80)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux

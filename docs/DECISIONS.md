@@ -90,3 +90,4 @@
 - **D22** EoR wedge is analytic leakage model, not delay-transform of simulated visibilities; slope is exact cosmology, leakage profile illustrative.
 - **D23** VLBI fringe search is direct DFT plane (not FFT) for clarity; phase-ref residual phase model is cycle/coherence ratio, illustrative.
 - **D24** Feathering TP image derived from truth sky (no TP noise/calibration error); demonstrates short-spacing recovery, not a data product.
+- **D25** Overlap reduction function is analytic approximation, not exact Bessel form; both detectors share ASD model.
