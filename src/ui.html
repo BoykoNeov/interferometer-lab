@@ -69,6 +69,7 @@
   <button class="tab" id="tab-ligo">LIGO / laser interferometer</button>
   <button class="tab" id="tab-pulsar">Pulsar scintillation</button>
   <button class="tab" id="tab-eor">21 cm EoR</button>
+  <button class="tab" id="tab-vlbi">VLBI fringe-fit</button>
 </div>
 <main>
 
@@ -223,6 +224,27 @@
       <canvas class="chart" id="cv-eor" width="900" height="560"></canvas>
     </div>
     <div class="explain" id="eexplain"></div>
+  </div>
+</div>
+</section>
+<section id="sec-vlbi" style="display:none">
+<div class="layout">
+  <div class="panel">
+    <h2>Observation</h2>
+    <div class="btnrow">
+      <button data-vpreset="evn" title="EVN-like: strong calibrator, weak target, 4-min cycle.">EVN phase-ref</button>
+      <button data-vpreset="eht" title="EHT-like: short coherence, fast cycling.">EHT 230 GHz</button>
+      <button data-vpreset="weak" title="Calibrator barely fringes: SNR/vis 0.1.">Weak calibrator</button>
+    </div>
+    <div id="vsliders"></div>
+  </div>
+  <div>
+    <div class="stats" id="vstats"></div>
+    <div class="fig"><h3>Delay–rate fringe search plane</h3>
+      <p>VLBI clocks and atmosphere leave residual delay τ and fringe rate; visibilities decorrelate unless both are found. The fringe-fit searches this plane — peak SNR ≈ SNR<sub>vis</sub>·√(N<sub>chan</sub>N<sub>t</sub>). A weak target cannot fringe on itself: phase referencing transfers the calibrator's solutions, degrading with cycle time vs coherence time.</p>
+      <canvas class="chart" id="cv-vlbi" width="900" height="520"></canvas>
+    </div>
+    <div class="explain" id="vexplain"></div>
   </div>
 </div>
 </section>
@@ -948,22 +970,84 @@ function drawEor(flat){
       ? `<b>Subtraction</b> suppresses foregrounds 10⁴× everywhere, opening the wedge — at the risk of subtracting signal with it (LOFAR's path).`
       : `<b>Avoidance</b>: trust only the window (HERA's path). Window SNR ${fmt(h[4],1)}σ at ${fmt(Math.pow(10,E.ehours),0)} h; noise power falls as 1/t, so depth is bought with hundreds of hours.`);
 }
+
+/* ---------- VLBI ---------- */
+const V = {};
+makeSliders(document.getElementById("vsliders"), [
+  {group:"Fringe search", open:true, help:"Residual delay/rate and per-visibility SNR."},
+  {key:"vsnr", help:"SNR per visibility on calibrator; fringe peak scales sqrt(N).", label:"Calibrator SNR/vis", min:0.05, max:2, step:0.05, val:0.5, fmt:v=>fmt(v,2)},
+  {key:"vdelay", help:"True residual delay; search bin = 1/BW.", label:"Residual delay", min:-400, max:400, step:5, val:120, fmt:v=>fmt(v,0)+" ns"},
+  {key:"vrate", help:"True fringe rate; search bin = 1/tint.", label:"Fringe rate", min:-50, max:50, step:1, val:8, fmt:v=>fmt(v,0)+" mHz"},
+  {key:"vbw", help:"Bandwidth: wider = finer delay bin, more decorrelation if uncorrected.", label:"Bandwidth", min:32, max:2048, step:32, val:256, fmt:v=>fmt(v,0)+" MHz"},
+  {key:"vtint", help:"Scan/coherent integration length.", label:"Integration", min:30, max:1800, step:30, val:300, fmt:v=>fmt(v,0)+" s"},
+  {group:"Phase referencing", open:true, help:"Transfer calibrator solutions to weak target."},
+  {key:"vratio", help:"Target/calibrator flux ratio.", label:"Target flux ratio", min:0.01, max:1, step:0.01, val:0.05, fmt:v=>fmt(v*100,0)+"%"},
+  {key:"vcycle", help:"Calibrator-target cycle time.", label:"Cycle time", min:1, max:30, step:0.5, val:4, fmt:v=>fmt(v,1)+" min"},
+  {key:"vcoh", help:"Atmospheric coherence time.", label:"Coherence time", min:1, max:60, step:1, val:10, fmt:v=>fmt(v,0)+" min"},
+], V, () => scheduleVlbi());
+const VPRESETS = {evn:{vsnr:0.5,vcycle:4,vcoh:10,vratio:0.05},
+  eht:{vsnr:0.3,vcycle:1.5,vcoh:2,vratio:0.1}, weak:{vsnr:0.1,vcycle:4,vcoh:10,vratio:0.05}};
+document.querySelectorAll("[data-vpreset]").forEach(b => b.addEventListener("click", () => {
+  const p = VPRESETS[b.dataset.vpreset];
+  setSlider(V,"vsnr",p.vsnr); setSlider(V,"vcycle",p.vcycle);
+  setSlider(V,"vcoh",p.vcoh); setSlider(V,"vratio",p.vratio); scheduleVlbi();
+}));
+let vTimer = null, vToken = 0;
+function scheduleVlbi(){ clearTimeout(vTimer); vTimer = setTimeout(runVlbi, 90); }
+async function runVlbi(){
+  const token = ++vToken;
+  const a = [V.vsnr, V.vdelay, V.vrate, V.vbw, V.vtint, V.vratio, V.vcycle, V.vcoh];
+  let flat;
+  if(wasm) flat = wasmFlat("interf_vlbi", a);
+  else flat = await apiFlat("/api/vlbi", {snr:a[0],delay:a[1],rate:a[2],bw:a[3],tint:a[4],ratio:a[5],cycle:a[6],coh:a[7]});
+  if(token !== vToken) return;
+  drawVlbi(flat);
+}
+function drawVlbi(flat){
+  const h = flat.slice(0,32), NF = h[8]|0, NT = h[9]|0, plane = flat.slice(32, 32+NF*NT);
+  document.getElementById("vstats").innerHTML = [
+    ["Fringe peak SNR", fmt(h[0],1), "σ"], ["Found delay", fmt(h[1],0), "ns"],
+    ["Found rate", fmt(h[2],1), "mHz"], ["Uncorrected coherence", fmt(h[3]*100,1), "%"],
+    ["Target direct SNR", fmt(h[4],1), "σ"], ["Target phase-ref SNR", fmt(h[5],1), "σ"],
+    ["Transfer coherence", fmt(h[6]*100,0), "%"], ["Residual phase rms", fmt(h[7],0), "°"],
+  ].map(([k,v,u])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join("");
+  const cv = document.getElementById("cv-vlbi"), ctx = cv.getContext("2d");
+  const cw = cv.width/NF, chh = cv.height/NT;
+  const mx = Math.max(...plane);
+  for(let r=0;r<NT;r++) for(let d=0;d<NF;d++){
+    const v = Math.min(plane[r*NF+d]/mx, 1);
+    ctx.fillStyle = `rgb(${20+v*235|0},${30+v*v*190|0},${90*(1-v)+30|0})`;
+    ctx.fillRect(d*cw, cv.height-(r+1)*chh, cw+1, chh+1);
+  }
+  ctx.fillStyle = "#fff"; ctx.font = "14px sans-serif";
+  ctx.fillText("delay →", 10, cv.height-10);
+  ctx.fillText("fringe rate ↑", 10, 20);
+  ctx.fillText("peak "+fmt(h[0],0)+"σ at "+fmt(h[1],0)+" ns, "+fmt(h[2],1)+" mHz", cv.width*0.55, 20);
+  document.getElementById("vexplain").innerHTML =
+    `<b>Fringe found</b> at ${fmt(h[0],1)}σ (delay ${fmt(h[1],0)} ns vs true ${fmt(h[10],0)}, rate ${fmt(h[2],1)} vs ${fmt(h[11],0)} mHz). Uncorrected, coherence over the full band×scan would be ${fmt(h[3]*100,1)}% — the signal averages itself away. ` +
+    `<b>Phase referencing:</b> target at ${fmt(V.vratio*100,0)}% of calibrator fringes directly at only ${fmt(h[4],1)}σ` +
+    (h[4]<5 ? ` (undetectable)` : ``) +
+    `, but transferred solutions (residual phase ${fmt(h[7],0)}°, coherence ${fmt(h[6]*100,0)}%) plus full-track integration give <b>${fmt(h[5],1)}σ</b>. Lengthen the cycle past the coherence time and watch it die.`;
+}
 /* ---------- tabs / boot ---------- */
-const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor");
+const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor"), tabV = document.getElementById("tab-vlbi");
 function showTab(which){
   tabR.classList.toggle("on", which==="radio");
   tabL.classList.toggle("on", which==="ligo");
   tabP.classList.toggle("on", which==="pulsar");
   tabE.classList.toggle("on", which==="eor");
+  tabV.classList.toggle("on", which==="vlbi");
   document.getElementById("sec-radio").style.display = which==="radio"?"":"none";
   document.getElementById("sec-ligo").style.display = which==="ligo"?"":"none";
   document.getElementById("sec-pulsar").style.display = which==="pulsar"?"":"none";
   document.getElementById("sec-eor").style.display = which==="eor"?"":"none";
+  document.getElementById("sec-vlbi").style.display = which==="vlbi"?"":"none";
 }
 tabR.addEventListener("click", () => { showTab("radio"); scheduleRadio(); });
 tabL.addEventListener("click", () => { showTab("ligo"); scheduleLigo(); });
 tabP.addEventListener("click", () => { showTab("pulsar"); schedulePulsar(); });
 tabE.addEventListener("click", () => { showTab("eor"); scheduleEor(); });
+tabV.addEventListener("click", () => { showTab("vlbi"); scheduleVlbi(); });
 loadWasm().then(() => { runRadio(); });
 </script>
 </body>

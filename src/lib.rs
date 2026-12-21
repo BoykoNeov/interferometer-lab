@@ -14,6 +14,7 @@
 pub mod ligo;
 pub mod pulsar;
 pub mod eor;
+pub mod vlbi;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
@@ -2265,6 +2266,7 @@ pub fn validate() -> Vec<(String, f64, f64, bool)> {
         rfi_flagged.header[16] > 1000.0);
     add("RFI flagged fraction", rfi_flagged.header[68], 0.253,
         rfi_flagged.header[68] > 0.1 && rfi_flagged.header[68] < 0.4);
+    out.extend(vlbi::validate_vlbi());
     out.extend(eor::validate_eor());
     out.extend(pulsar::validate_pulsar());
     out.extend(ligo::validate_ligo());

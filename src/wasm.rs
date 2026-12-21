@@ -5,6 +5,7 @@
 use crate::ligo::{flatten_ligo, simulate_ligo, LigoInput};
 use crate::pulsar::{flatten_pulsar, simulate_pulsar, PulsarInput};
 use crate::eor::{flatten_eor, simulate_eor, EorInput};
+use crate::vlbi::{flatten_vlbi, simulate_vlbi, VlbiInput};
 use crate::{flatten_radio, simulate_radio, RadioInput};
 
 static mut BUFFER: [f64; 262144] = [0.0; 262144];
@@ -136,4 +137,14 @@ pub extern "C" fn interf_eor(
 ) -> *const f64 {
     let inp = EorInput { redshift, bw_mhz, hours, fg_level, buffer, subtract, eor_amp };
     store(flatten_eor(&simulate_eor(&inp)))
+}
+
+#[no_mangle]
+pub extern "C" fn interf_vlbi(
+    snr_vis: f64, delay_ns: f64, rate_mhz: f64, bw_mhz: f64,
+    tint_s: f64, target_ratio: f64, cycle_min: f64, coh_min: f64,
+) -> *const f64 {
+    let inp = VlbiInput { snr_vis, delay_ns, rate_mhz, bw_mhz, tint_s,
+        target_ratio, cycle_min, coh_min, seed: 42 };
+    store(flatten_vlbi(&simulate_vlbi(&inp)))
 }

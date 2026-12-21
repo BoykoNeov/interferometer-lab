@@ -88,3 +88,4 @@
   not removed, so closure indexing stays valid.
 - **D21** Pulsar scintillation is a separable-correlation Gaussian field, not a phase-screen FFT; scalings are the physics, scintle shapes illustrative.
 - **D22** EoR wedge is analytic leakage model, not delay-transform of simulated visibilities; slope is exact cosmology, leakage profile illustrative.
+- **D23** VLBI fringe search is direct DFT plane (not FFT) for clarity; phase-ref residual phase model is cycle/coherence ratio, illustrative.

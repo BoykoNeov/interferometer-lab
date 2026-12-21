@@ -5,6 +5,7 @@
 use interferometer::ligo::{flatten_ligo, simulate_ligo, LigoInput};
 use interferometer::pulsar::{flatten_pulsar, simulate_pulsar, PulsarInput};
 use interferometer::eor::{flatten_eor, simulate_eor, EorInput};
+use interferometer::vlbi::{flatten_vlbi, simulate_vlbi, VlbiInput};
 use interferometer::{flat_to_json, flatten_radio, simulate_radio, RadioInput};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -124,6 +125,17 @@ fn handle(mut stream: std::net::TcpStream) {
             eor_amp: g("amp", d.eor_amp),
         };
         ("application/json", flat_to_json(&flatten_eor(&simulate_eor(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/vlbi?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = VlbiInput::default();
+        let inp = VlbiInput {
+            snr_vis: g("snr", d.snr_vis), delay_ns: g("delay", d.delay_ns),
+            rate_mhz: g("rate", d.rate_mhz), bw_mhz: g("bw", d.bw_mhz),
+            tint_s: g("tint", d.tint_s), target_ratio: g("ratio", d.target_ratio),
+            cycle_min: g("cycle", d.cycle_min), coh_min: g("coh", d.coh_min),
+            seed: 42,
+        };
+        ("application/json", flat_to_json(&flatten_vlbi(&simulate_vlbi(&inp))))
     } else if path == "/" || path.starts_with("/index") {
         ("text/html; charset=utf-8", UI.to_string())
     } else {
