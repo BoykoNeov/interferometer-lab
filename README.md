@@ -9,7 +9,7 @@ desktop and the browser.
 - **Windows**: double-click `interf-gui.exe` — opens the lab in your browser,
   fully offline. Close the console window to stop it.
 - **Web**: open `web/index.html` (single file, WASM core embedded).
-- **CLI**: `interf validate` (83 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
+- **CLI**: `interf validate` (86 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
   `interf ligo [m1] [m2] [distance_Mpc]`.
 
 ## Build
@@ -57,6 +57,7 @@ Requires Rust (https://rustup.rs) once; no crates are downloaded.
 17. *Feathering*: total-power short spacings (Wide field group).
 18. *Stochastic background*: cross-correlation SNR (LIGO tab).
 19. *Matched-filter game*: template mismatch vs recovered SNR.
+20. *Bandpass+delay*: Errors group, 8 channels, calibration on/off.
 4. LIGO tab: sweep laser power and watch shot noise vs radiation pressure
    trade off; compare O1 → design → Cosmic Explorer BNS range.
 

@@ -95,6 +95,9 @@ pub struct RadioInput {
     pub rfi_thresh: f64,     // flagging threshold, sigma (MAD-based)
     pub feather: f64,        // 1 = total-power feathering
     pub tp_beam: f64,        // single-dish beam FWHM, synthesized beams
+    pub bp_pct: f64,         // bandpass ripple amplitude rms, %
+    pub delay_ns: f64,       // per-antenna delay error rms, ns
+    pub bp_cal: f64,         // 1 = bandpass+delay calibration
 }
 
 impl Default for RadioInput {
@@ -143,6 +146,9 @@ impl Default for RadioInput {
             rfi_thresh: 5.0,
             feather: 0.0,
             tp_beam: 8.0,
+            bp_pct: 0.0,
+            delay_ns: 0.0,
+            bp_cal: 0.0,
         }
     }
 }
@@ -415,7 +421,7 @@ fn crop(img: &[f64]) -> Vec<f64> {
 }
 
 pub struct RadioResult {
-    pub header: [f64; 72],
+    pub header: [f64; 80],
     pub uv: Vec<(f64, f64)>,
     pub antennas: Vec<(f64, f64)>,
     pub truth: Vec<f64>,
@@ -1451,6 +1457,19 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
                 iono_est: None, iono_est_steps: 1 }
     };
     // Collect visibilities in beam units, with antenna/time identity.
+    // Bandpass: per-antenna ripple + delay (seeded, separate RNG).
+    let mut brng = Rng::new(4242);
+    let bp_delay: Vec<f64> = (0..na).map(|_| inp.delay_ns * brng.gauss()).collect();
+    let bp_rip: Vec<(f64,f64,f64)> = (0..na).map(|_|
+        (inp.bp_pct/100.0*brng.gauss(), 2.0*PI*brng.unit(), brng.gauss()*30.0)).collect();
+    let bp_gain = |ant: usize, fac: f64| -> (f64, f64) {
+        // (amplitude, phase rad) at channel factor fac
+        let (rip, ph0, ph_slope) = bp_rip[ant];
+        let amp = 1.0 + rip * (2.0*PI*(fac-1.0)*3.0 + ph0).sin();
+        let phase = 2.0*PI*inp.freq_ghz*fac*bp_delay[ant]
+            + (inp.bp_pct/100.0)*ph_slope*(fac-1.0);
+        (amp, phase)
+    };
     let phase_sig = inp.phase_err_deg.to_radians();
     let amp_sig = inp.amp_err_pct / 100.0;
     let mut vis: Vec<Vis> = Vec::new();
@@ -1519,10 +1538,16 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
                     let leak = inp.leakage_pct / 100.0;
                     qre += leak * 0.766 * re; qim += leak * 0.766 * im;
                     ure += leak * 0.643 * re; uim += leak * 0.643 * im;
+                    let (bai, bpi) = bp_gain(i, fac);
+                    let (baj, bpj) = bp_gain(j, fac);
+                    let g2 = gain * bai * baj;
+                    let dphi2 = dphi + bpj - bpi;
+                    let (c2, sn2) = (dphi2.cos(), dphi2.sin());
+                    let _ = (c, sn);
                     let obs = |tre: f64, tim: f64, rng: &mut Rng| {
-                        (gain * (tre * c - tim * sn)
+                        (g2 * (tre * c2 - tim * sn2)
                             + sigma_chan / (2.0f64).sqrt() * rng.gauss(),
-                         gain * (tre * sn + tim * c)
+                         g2 * (tre * sn2 + tim * c2)
                             + sigma_chan / (2.0f64).sqrt() * rng.gauss())
                     };
                     let (re2, im2) = obs(re, im, &mut rng);
@@ -1629,6 +1654,85 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
             flagged_frac = vis.iter().filter(|v| v.flagged).count() as f64
                 / vis.len().max(1) as f64;
         }
+    }
+    // Bandpass+delay calibration: per-channel antenna gains solved
+    // against the true model (idealized calibrator scan), divided out.
+    let mut bp_resid_deg = 0.0;
+    if inp.bp_cal > 0.5 && (inp.bp_pct > 0.0 || inp.delay_ns > 0.0) {
+        for chan in 0..nchan {
+            let mut g: Vec<(f64,f64)> = vec![(1.0,0.0); na];
+            for _ in 0..30 {
+                for ant in 0..na {
+                    let (mut nr, mut ni, mut den) = (0.0, 0.0, 0.0);
+                    for v in vis.iter().filter(|v| v.chan==chan && !v.flagged
+                        && (v.i==ant || v.j==ant)) {
+                        // Vobs = g_i conj(g_j) Vtrue
+                        let (other, flip) = if v.i==ant { (v.j,false) } else { (v.i,true) };
+                        let (gr, gi) = g[other];
+                        // model with other gain: flip? conj(g_other)*Vt : g_other*Vt then conj handled
+                        let (mr, mi) = if flip {
+                            // Vobs = g_other conj(g_ant) Vt -> conj(Vobs)=conj(g_other) g_ant conj(Vt)
+                            (gr*v.tre + gi*v.tim, gr*v.tim - gi*v.tre) // conj(g)*Vt? placeholder replaced below
+                        } else {
+                            (gr*v.tre + gi*v.tim, -gr*v.tim + gi*v.tre)
+                        };
+                        let _ = (mr, mi);
+                        // Direct: target t = Vobs / (other factor), solve g_ant
+                        // i==ant: Vobs = g_ant * conj(g_j) Vt => g_ant = Vobs/(conj(g_j)Vt)
+                        // j==ant: Vobs = g_i * conj(g_ant) Vt => conj(g_ant)=Vobs/(g_i Vt)
+                        let (dr, di) = if flip {
+                            (gr*v.tre - gi*v.tim, gr*v.tim + gi*v.tre) // g_i*Vt
+                        } else {
+                            (gr*v.tre + gi*v.tim, gr*v.tim - gi*v.tre) // conj(g_j)*Vt
+                        };
+                        let dd = dr*dr + di*di;
+                        if dd < 1e-12 { continue; }
+                        let (tr, ti) = ((v.re*dr + v.im*di)/dd, (v.im*dr - v.re*di)/dd);
+                        let w = dd;
+                        if flip { nr += tr*w; ni += -ti*w; } else { nr += tr*w; ni += ti*w; }
+                        den += w;
+                    }
+                    if den > 0.0 { g[ant] = (nr/den, ni/den); }
+                }
+            }
+            // residual phase vs true bp gain
+            let fac = chan_fac[chan];
+            let mut ds: Vec<f64> = Vec::new();
+            for ant in 0..na {
+                let (_, ph) = bp_gain(ant, fac);
+                let est = (-g[ant].1).atan2(g[ant].0);
+                let mut d = est - ph;
+                while d > PI { d -= 2.0*PI; }
+                while d < -PI { d += 2.0*PI; }
+                ds.push(d);
+            }
+            // reference phase per channel is arbitrary: remove circular mean
+            let (ms, mc) = ds.iter().fold((0.0,0.0), |(a,b),d| (a+d.sin(), b+d.cos()));
+            let mean = ms.atan2(mc);
+            let mut acc = 0.0;
+            for d in &ds {
+                let mut dd = d - mean;
+                while dd > PI { dd -= 2.0*PI; }
+                while dd < -PI { dd += 2.0*PI; }
+                acc += dd*dd;
+            }
+            bp_resid_deg += (acc/na as f64).sqrt().to_degrees();
+            for set in [&mut vis, &mut vis_q, &mut vis_u, &mut vis_v] {
+                for v in set.iter_mut().filter(|v| v.chan==chan) {
+                    let (gr, gi) = g[v.i];
+                    let (hr, hi) = g[v.j];
+                    // divide by g_i conj(g_j)
+                    let (dr, di) = (gr*hr + gi*hi, gi*hr - gr*hi);
+                    let dd = dr*dr + di*di;
+                    if dd > 1e-12 {
+                        let (r, im) = (v.re, v.im);
+                        v.re = (r*dr + im*di)/dd;
+                        v.im = (im*dr - r*di)/dd;
+                    }
+                }
+            }
+        }
+        bp_resid_deg /= nchan.max(1) as f64;
     }
     let nvis = vis.len();
 
@@ -1849,7 +1953,7 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     } else {
         clean.clone()
     };
-    let mut header = [0.0f64; 72];
+    let mut header = [0.0f64; 80];
     header[0] = N as f64;
     header[1] = na as f64;
     header[2] = (na * (na - 1) / 2) as f64;
@@ -1934,6 +2038,10 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     header[69] = inp.rfi_level;
     header[70] = feather_flux;
     header[71] = if inp.feather > 0.5 { inp.tp_beam } else { 0.0 };
+    header[72] = inp.bp_pct;
+    header[73] = inp.delay_ns;
+    header[74] = inp.bp_cal;
+    header[75] = bp_resid_deg;
 
     RadioResult {
         header,
@@ -1955,7 +2063,7 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
 }
 
 /// Flat layout shared by WASM and the desktop GUI JSON:
-/// header[72], uv pairs, antenna pairs, then 11 images
+/// header[80], uv pairs, antenna pairs, then 11 images
 /// (truth/beam/dirty/clean/residual/alpha/Q/U/V/P/EVPA) + Faraday spectrum[128].
 pub fn flatten_radio(r: &RadioResult) -> Vec<f64> {
     let mut out = Vec::with_capacity(72 + 2 * r.uv.len() + 2 * r.antennas.len() + 11 * N * N + 128);
@@ -2318,6 +2426,18 @@ pub fn validate() -> Vec<(String, f64, f64, bool)> {
     add("Feathered halo flux", halo_f.header[70], halo_f.header[15],
         (halo_f.header[70] - halo_f.header[15]).abs()
             < (halo_raw.header[14] - halo_raw.header[15]).abs());
+    // Bandpass+delay: 20% ripple + 0.5 ns delays over 8 channels
+    // decorrelate; per-channel gain calibration recovers.
+    let bp_inp = RadioInput { nchan: 8.0, bw_frac: 0.8, bp_pct: 20.0,
+        delay_ns: 0.5, sefd_jy: 0.0, ..Default::default() };
+    let bp_raw = simulate_radio(&bp_inp);
+    let bp_cal = simulate_radio(&RadioInput { bp_cal: 1.0, ..bp_inp });
+    add("Bandpass uncalibrated dyn range", bp_raw.header[16], 100.0,
+        bp_raw.header[16] < bp_cal.header[16] * 0.5);
+    add("Bandpass calibrated dyn range", bp_cal.header[16], 1000.0,
+        bp_cal.header[16] > 500.0);
+    add("Bandpass residual phase (deg)", bp_cal.header[75], 0.0,
+        bp_cal.header[75] < 20.0);
     out.extend(vlbi::validate_vlbi());
     out.extend(eor::validate_eor());
     out.extend(pulsar::validate_pulsar());

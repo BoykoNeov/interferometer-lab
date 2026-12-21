@@ -92,3 +92,4 @@
 - **D24** Feathering TP image derived from truth sky (no TP noise/calibration error); demonstrates short-spacing recovery, not a data product.
 - **D25** Overlap reduction function is analytic approximation, not exact Bessel form; both detectors share ASD model.
 - **D26** Matched filter is freq-domain, single template + time shifts; no chi-squared veto / bank trials factor beyond analytic noise max.
+- **D27** Bandpass calibration solves against true model (idealized calibrator); real transfer adds calibrator SNR/structure errors.

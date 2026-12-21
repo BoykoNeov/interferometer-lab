@@ -82,6 +82,9 @@ fn handle(mut stream: std::net::TcpStream) {
             rfi_thresh: g("rfithresh", d.rfi_thresh),
             feather: g("feather", d.feather),
             tp_beam: g("tpbeam", d.tp_beam),
+            bp_pct: g("bp", d.bp_pct),
+            delay_ns: g("delay", d.delay_ns),
+            bp_cal: g("bpcal", d.bp_cal),
         };
         ("application/json", flat_to_json(&flatten_radio(&simulate_radio(&inp))))
     } else if let Some(q) = path.strip_prefix("/api/ligo?") {

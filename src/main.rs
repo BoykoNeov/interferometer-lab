@@ -65,6 +65,9 @@ fn main() {
                 rfi_thresh: arg(28, 5.0),
                 feather: arg(29, 0.0),
                 tp_beam: arg(30, 8.0),
+                bp_pct: arg(31, 0.0),
+                delay_ns: arg(32, 0.0),
+                bp_cal: arg(33, 0.0),
                 ..Default::default()
             };
             let r = simulate_radio(&inp);
