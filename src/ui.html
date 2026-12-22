@@ -283,7 +283,7 @@
     <div class="explain" id="sexplain"></div>
   </div>
 </div>
-
+</section>
 <section id="sec-frb" style="display:none"><div class="layout">
   <div class="panel"><h2>Controls</h2><div id="fsliders"></div></div>
   <div><div class="stats" id="fstats"></div>
@@ -305,7 +305,6 @@
     <canvas class="chart" id="cv-pta" width="900" height="520"></canvas></div>
     <div class="explain" id="texplain"></div></div>
 </div></section>
-</section>
 </main>
 
 <script>
@@ -1219,7 +1218,7 @@ function drawSolar(flat){
 }
 
 /* ---------- FRB / CMB / PTA ---------- */
-function statCards(id, rows){
+function statCardsById(id, rows){
   document.getElementById(id).innerHTML = rows.map(([k,v,u]) =>
     `<div class="stat"><div class="k">${k}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join("");
 }
@@ -1240,7 +1239,7 @@ async function runFrb(){
   else flat=await apiFlat("/api/frb",{dm:a[0],width:a[1],scatter:a[2],freq:a[3],bw:a[4],dedisp:a[5]});
   if(token!==fToken) return;
   const h=flat.slice(0,32), NF=h[4]|0, NT=h[5]|0, wf=flat.slice(32,32+NF*NT);
-  statCards("fstats",[["Sweep",fmt(h[0],0),"ms"],["Profile peak",fmt(h[1],2),""],["z (Macquart)",fmt(h[2],2),""],["Scattering",fmt(h[3],1),"ms"]]);
+  statCardsById("fstats",[["Sweep",fmt(h[0],0),"ms"],["Profile peak",fmt(h[1],2),""],["z (Macquart)",fmt(h[2],2),""],["Scattering",fmt(h[3],1),"ms"]]);
   const cv=document.getElementById("cv-frb"),ctx=cv.getContext("2d");
   const cw=cv.width/NT, chh=cv.height/NF, mx=Math.max(...wf);
   for(let i=0;i<NF;i++)for(let t=0;t<NT;t++){
@@ -1271,7 +1270,7 @@ async function runCmb(){
   if(token!==cToken) return;
   const h=flat.slice(0,32), n=h[3]|0;
   const spec=flat.slice(32,32+2*n), dl=flat.slice(32+2*n,32+4*n);
-  statCards("cstats",[["SZ null",fmt(h[0],0),"GHz"],["ΔT 150 GHz",fmt(h[1],0),"µK"],["Peak1/Peak2",fmt(h[2],2),""]]);
+  statCardsById("cstats",[["SZ null",fmt(h[0],0),"GHz"],["ΔT 150 GHz",fmt(h[1],0),"µK"],["Peak1/Peak2",fmt(h[2],2),""]]);
   const cv=document.getElementById("cv-cmb"),ctx=cv.getContext("2d");
   ctx.fillStyle="#0b1020";ctx.fillRect(0,0,cv.width,cv.height);
   const plot=(data,x0,w,logx,color,label)=>{
@@ -1310,7 +1309,7 @@ async function runPta(){
   else flat=await apiFlat("/api/pta",{n:a[0],a:a[1],years:a[2],noise:a[3]});
   if(token!==tToken) return;
   const h=flat.slice(0,32), nb=h[4]|0, bins=flat.slice(32,32+3*nb);
-  statCards("tstats",[["HD(0°)",fmt(h[0],2),""],["HD(90°)",fmt(h[1],2),""],["HD(180°)",fmt(h[2],2),""],["Detection SNR",fmt(h[3],1),"σ"],["χ²/dof",fmt(h[5],1),""]]);
+  statCardsById("tstats",[["HD(0°)",fmt(h[0],2),""],["HD(90°)",fmt(h[1],2),""],["HD(180°)",fmt(h[2],2),""],["Detection SNR",fmt(h[3],1),"σ"],["χ²/dof",fmt(h[5],1),""]]);
   const cv=document.getElementById("cv-pta"),ctx=cv.getContext("2d");
   ctx.fillStyle="#0b1020";ctx.fillRect(0,0,cv.width,cv.height);
   const X=t=>60+(cv.width-100)*t/180, Y=v=>cv.height/2-v*(cv.height*0.8);
