@@ -114,6 +114,9 @@ fn handle(mut stream: std::net::TcpStream) {
             mf_ratio: g("mfratio", d.mf_ratio),
             mf_inject: g("mfinject", d.mf_inject),
             bank_n: g("bank", d.bank_n),
+            burst_amp: g("burstamp", d.burst_amp),
+            burst_f0: g("burstf0", d.burst_f0),
+            burst_q: g("burstq", d.burst_q),
         };
         ("application/json", flat_to_json(&flatten_ligo(&simulate_ligo(&inp))))
     } else if let Some(q) = path.strip_prefix("/api/pulsar?") {
@@ -147,6 +150,26 @@ fn handle(mut stream: std::net::TcpStream) {
             seed: 42,
         };
         ("application/json", flat_to_json(&flatten_vlbi(&simulate_vlbi(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/line?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::line::LineInput::default();
+        let inp = interferometer::line::LineInput {
+            vmax: g("vmax", d.vmax), incl_deg: g("incl", d.incl_deg),
+            vsys: g("vsys", d.vsys), sigma_v: g("sigmav", d.sigma_v),
+            noise: g("noise", d.noise), seed: 42,
+        };
+        ("application/json", flat_to_json(&interferometer::line::flat_line(
+            &interferometer::line::simulate_line(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/solar?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::solar::SolarInput::default();
+        let inp = interferometer::solar::SolarInput {
+            shock_kms: g("shock", d.shock_kms), start_r: g("startr", d.start_r),
+            harmonic: g("harmonic", d.harmonic), noise: g("noise", d.noise),
+            seed: 42,
+        };
+        ("application/json", flat_to_json(&interferometer::solar::flat_solar(
+            &interferometer::solar::simulate_solar(&inp))))
     } else if path == "/" || path.starts_with("/index") {
         ("text/html; charset=utf-8", UI.to_string())
     } else {

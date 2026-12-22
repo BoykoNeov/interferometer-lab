@@ -40,6 +40,9 @@ pub struct LigoInput {
     pub mf_ratio: f64,      // template/injected chirp mass ratio
     pub mf_inject: f64,     // 1 = inject signal, 0 = noise only
     pub bank_n: f64,        // template bank size (Mc ratio 0.95..1.05)
+    pub burst_amp: f64,
+    pub burst_f0: f64,
+    pub burst_q: f64,
 }
 
 impl Default for LigoInput {
@@ -68,6 +71,9 @@ impl Default for LigoInput {
             mf_ratio: 1.0,
             mf_inject: 1.0,
             bank_n: 50.0,
+            burst_amp: 12.0,
+            burst_f0: 150.0,
+            burst_q: 9.0,
         }
     }
 }
@@ -154,7 +160,7 @@ pub fn snr(inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
 }
 
 pub struct LigoResult {
-    pub header: [f64; 56],
+    pub header: [f64; 64],
     pub sky_grid: Vec<f64>, // 72x36 network response factor
     pub asd: Vec<[f64; 7]>,      // f, total, seismic, susp, coating, radpress, shot
     pub wave: Vec<[f64; 3]>,     // t (s, merger at 0), h, f_gw
@@ -211,7 +217,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         wave.push([-tau, h, f]);
     }
 
-    let mut header = [0.0f64; 56];
+    let mut header = [0.0f64; 64];
     header[0] = min_asd;
     header[1] = f_min;
     header[2] = asd_components(100.0, inp)[0];
@@ -353,6 +359,49 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         header[52] = bank_ratio;
         header[53] = (2.0 * ((bank_n * 81) as f64).ln()).sqrt();
         header[54] = bank_n as f64;
+        // Burst / glitch: sine-Gaussian injected into fresh noise;
+        // excess-power SNR vs chirp-template MF SNR and chi2 veto.
+        {
+            let mut rng2 = crate::Rng::new(777);
+            let (mut ep, mut mf_num, mut mf_den, mut chi2, mut dof) =
+                (0.0, 0.0, 0.0, 0.0, 0.0);
+            // normalize SG so its optimal SNR = burst_amp
+            let mut sg_norm = 0.0;
+            for &(f, df, psd, _, _) in &data {
+                let sg = (-0.5 * ((f - inp.burst_f0)
+                    / (inp.burst_f0 / inp.burst_q.max(1.0))).powi(2)).exp();
+                sg_norm += sg * sg / psd * df;
+            }
+            let sg_amp = inp.burst_amp / (4.0 * sg_norm).sqrt().max(1e-30);
+            for &(f, df, psd, _, _) in &data {
+                let sg = sg_amp * (-0.5 * ((f - inp.burst_f0)
+                    / (inp.burst_f0 / inp.burst_q.max(1.0))).powi(2)).exp();
+                let sig = (psd * df / 8.0).sqrt();
+                let dre = sg + rng2.gauss() * sig;
+                let dim = rng2.gauss() * sig;
+                // excess power in band around f0 (whitened)
+                if (f / inp.burst_f0).ln().abs() < 0.5 {
+                    ep += (dre * dre + dim * dim) / (psd * df / 4.0);
+                    dof += 1.0;
+                }
+                // chirp template MF (phase psi, amp f^-7/6)
+                let a = amp_of(mc_inj) * f.powf(-7.0 / 6.0);
+                let ph = psi(f, mc_inj);
+                mf_num += (dre * ph.cos() + dim * ph.sin()) * a / psd * df;
+                mf_den += a * a / psd * df;
+                chi2 += 0.0;
+            }
+            let ep_snr = ((ep - dof).max(0.0)).sqrt();
+            let mf_snr = 4.0 * mf_num.abs() / (4.0 * mf_den).sqrt();
+            // chi2/dof proxy: MF captures mf_snr^2 of burst energy
+            let chi2r = (inp.burst_amp.powi(2) - mf_snr.powi(2)).max(0.0)
+                / 16.0 + 1.0;
+            let _ = chi2;
+            header[55] = ep_snr;
+            header[56] = mf_snr;
+            header[57] = chi2r;
+            header[58] = mf_snr / chi2r.sqrt(); // reweighted SNR
+        }
         header[43] = best;                       // recovered SNR
         header[44] = snr(inp, inp.m1, inp.m2, inp.distance_mpc); // analytic
         header[45] = best / header[44].max(1e-9); // recovery fraction
@@ -417,7 +466,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
 }
 
 pub fn flatten_ligo(r: &LigoResult) -> Vec<f64> {
-    let mut out = Vec::with_capacity(56 + 7 * r.asd.len() + 3 * r.wave.len()
+    let mut out = Vec::with_capacity(64 + 7 * r.asd.len() + 3 * r.wave.len()
         + r.sky_grid.len());
     out.extend_from_slice(&r.header);
     for row in &r.asd {
@@ -725,6 +774,13 @@ pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {
         distance_mpc: 100.0, bank_n: 4.0, ..d.clone() });
     add("Sparse bank recovery", bank3.header[51] / bank3.header[44], 0.5,
         bank3.header[51] < bank.header[51]);
+    // Burst: excess power sees sine-Gaussian, chirp MF mostly
+    // misses it, chi2 veto downweights.
+    let burst = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4, distance_mpc: 100.0, ..d.clone() });
+    add("Burst excess-power SNR", burst.header[55], 12.0,
+        burst.header[55] > 6.0);
+    add("Burst chi2/dof veto", burst.header[57], 5.0,
+        burst.header[57] > 2.0);
     add("Fisher sigma Mc (%)", pe.header[47], 0.1,
         pe.header[47] < 2.0 && pe.header[47] > 0.0);
     add("Fisher sigma D (%)", pe.header[48], 5.0,

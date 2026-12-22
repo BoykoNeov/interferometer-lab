@@ -15,6 +15,8 @@ pub mod ligo;
 pub mod pulsar;
 pub mod eor;
 pub mod vlbi;
+pub mod line;
+pub mod solar;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
@@ -2438,6 +2440,8 @@ pub fn validate() -> Vec<(String, f64, f64, bool)> {
         bp_cal.header[16] > 500.0);
     add("Bandpass residual phase (deg)", bp_cal.header[75], 0.0,
         bp_cal.header[75] < 20.0);
+    out.extend(line::validate_line());
+    out.extend(solar::validate_solar());
     out.extend(vlbi::validate_vlbi());
     out.extend(eor::validate_eor());
     out.extend(pulsar::validate_pulsar());

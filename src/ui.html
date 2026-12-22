@@ -70,6 +70,9 @@
   <button class="tab" id="tab-pulsar">Pulsar scintillation</button>
   <button class="tab" id="tab-eor">21 cm EoR</button>
   <button class="tab" id="tab-vlbi">VLBI fringe-fit</button>
+  <button class="tab" id="tab-line">HI line cube</button>
+  <button class="tab" id="tab-solar">Solar Type II</button>
+  <button class="tab" id="btn-tour" title="Guided tour across all tabs">🎓 Tour</button>
   <span style="flex:1"></span>
   <button class="tab" id="btn-share" title="Copy a link encoding every slider, array, sky and tab">🔗 Copy share link</button>
   <button class="tab" id="btn-save" title="Download scenario JSON">💾 Save</button>
@@ -253,6 +256,30 @@
   </div>
 </div>
 </section>
+<section id="sec-line" style="display:none">
+<div class="layout">
+  <div class="panel"><h2>Galaxy</h2><div id="nsliders"></div></div>
+  <div>
+    <div class="stats" id="nstats"></div>
+    <div class="fig"><h3>HI moment-1 velocity field + global profile</h3>
+      <p>Each pixel's spectrum is Doppler-shifted by disk rotation; moment-1 maps line-of-sight velocity. The integrated profile is double-horned — flat rotation curve piles gas at ±v<sub>max</sub> sin i, giving W50 ≈ 2 v<sub>max</sub> sin i (the Tully–Fisher observable).</p>
+      <canvas class="chart" id="cv-line" width="900" height="520"></canvas></div>
+    <div class="explain" id="nexplain"></div>
+  </div>
+</div>
+</section>
+<section id="sec-solar" style="display:none">
+<div class="layout">
+  <div class="panel"><h2>Shock</h2><div id="ssliders"></div></div>
+  <div>
+    <div class="stats" id="sstats"></div>
+    <div class="fig"><h3>Type II burst dynamic spectrum</h3>
+      <p>Plasma emission at f<sub>p</sub> ≈ 9√n<sub>e</sub> kHz: as the CME shock climbs through falling coronal density, the lane drifts to lower frequencies. Drift rate + density model = shock speed — radio space-weather forecasting.</p>
+      <canvas class="chart" id="cv-solar" width="900" height="520"></canvas></div>
+    <div class="explain" id="sexplain"></div>
+  </div>
+</div>
+</section>
 </main>
 
 <script>
@@ -396,6 +423,10 @@ makeSliders(document.getElementById("lsliders"), [
   {key:"mfratio", help:"Template/injected chirp mass. 1.00 exact; 1.10 loses most SNR.", label:"Template Mc ratio", min:0.8, max:1.2, step:0.005, val:1, fmt:v=>fmt(v,3)},
   {key:"mfinject", help:"Off = noise only: see the false-alarm floor.", label:"Inject signal", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"on":"noise only"},
   {key:"bank", help:"Templates log-spaced in Mc ratio 0.95-1.05. Even 0.5% spacing loses most SNR for BNS. Denser bank recovers more, trials factor raises false-alarm floor.", label:"Bank size", min:1, max:200, step:1, val:50, fmt:v=>fmt(v,0)},
+  {group:"Burst / glitch search", open:false, help:"Sine-Gaussian burst: excess power sees it, chirp template misses, chi2 vetoes."},
+  {key:"burstamp", help:"Injected burst optimal SNR.", label:"Burst SNR", min:0, max:30, step:1, val:12, fmt:v=>fmt(v,0)},
+  {key:"burstf0", help:"Burst central frequency.", label:"Burst f0", min:40, max:500, step:10, val:150, fmt:v=>fmt(v,0)+" Hz"},
+  {key:"burstq", help:"Quality factor: cycles in burst.", label:"Burst Q", min:2, max:30, step:1, val:9, fmt:v=>fmt(v,0)},
 ], L, () => scheduleLigo());
 
 /* ---------- radio ---------- */
@@ -740,11 +771,11 @@ async function runLigo(){
   const token = ++lToken;
   const a = [Math.pow(10,L.arm), Math.pow(10,L.power), L.mass, L.temp,
              Math.pow(10,L.coat), Math.pow(10,L.seis), L.m1, L.m2, Math.pow(10,L.dist),
-             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota, L.omega, L.stochy, L.pair, L.mfratio, L.mfinject, L.bank];
+             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota, L.omega, L.stochy, L.pair, L.mfratio, L.mfinject, L.bank, L.burstamp, L.burstf0, L.burstq];
   let flat;
   if(wasm) flat = wasmFlat("interf_ligo", a);
   else flat = await apiFlat("/api/ligo", {arm:a[0],power:a[1],mass:a[2],temp:a[3],
-    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16],omega:a[17],stochy:a[18],pair:a[19],mfratio:a[20],mfinject:a[21],bank:a[22]});
+    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16],omega:a[17],stochy:a[18],pair:a[19],mfratio:a[20],mfinject:a[21],bank:a[22],burstamp:a[23],burstf0:a[24],burstq:a[25]});
   if(token !== lToken) return;
   drawLigo(flat);
 }
@@ -753,9 +784,9 @@ const ASD_SERIES = [
   ["coating thermal","#ffd93d",1.4],["radiation pressure","#5ec8ff",1.4],["shot noise","#b388ff",1.4],
 ];
 function drawLigo(flat){
-  const h = flat.slice(0,56), nasd = h[17]|0, nwave = h[18]|0;
-  const asd = flat.slice(56, 56+7*nasd), wave = flat.slice(56+7*nasd, 56+7*nasd+3*nwave);
-  const sky = flat.slice(56+7*nasd+3*nwave);
+  const h = flat.slice(0,64), nasd = h[17]|0, nwave = h[18]|0;
+  const asd = flat.slice(64, 64+7*nasd), wave = flat.slice(64+7*nasd, 64+7*nasd+3*nwave);
+  const sky = flat.slice(64+7*nasd+3*nwave);
   document.getElementById("asdlegend").innerHTML =
     ASD_SERIES.map(s=>`<span><span class="sw" style="background:${s[1]}"></span>${s[0]}</span>`).join("");
   // ASD chart, log-log
@@ -851,6 +882,9 @@ function drawLigo(flat){
     ["σ tc", fmt(h[49],2), "ms"],
     ["Bank best SNR", fmt(h[51],1), "σ"],
     ["Bank Mc ratio", fmt(h[52],3), ""],
+    ["Burst excess-pwr", fmt(h[55],1), "σ"],
+    ["Burst MF SNR", fmt(h[56],1), "σ"],
+    ["χ²/dof veto", fmt(h[57],1), ""],
     ["90% sky area", h[27] > 5000 ? "ring" : fmt(h[27],0), h[27] > 5000 ? "timing only" : "deg²"],
   ]);
   let msg = `Sensitivity bottoms out at <b>${sci(h[0])} /√Hz near ${fmt(h[1],0)} Hz</b> — a displacement of ${sci(h[15])} m/√Hz, about 1/1000 of a proton radius. A 1.4+1.4 M☉ binary is visible (SNR 8, averaged over sky and orientation) to <b>${fmt(h[4],0)} Mpc</b>; optimally oriented, ${fmt(h[3],0)} Mpc. This binary gives SNR <b>${fmt(h[5],1)}</b> in one detector${h[5]>=8?" — a detection":" — below the usual SNR ≈ 8 threshold"}.`;
@@ -1061,25 +1095,127 @@ function drawVlbi(flat){
     (h[4]<5 ? ` (undetectable)` : ``) +
     `, but transferred solutions (residual phase ${fmt(h[7],0)}°, coherence ${fmt(h[6]*100,0)}%) plus full-track integration give <b>${fmt(h[5],1)}σ</b>. Lengthen the cycle past the coherence time and watch it die.`;
 }
+
+/* ---------- HI line cube ---------- */
+const NN = {};
+makeSliders(document.getElementById("nsliders"), [
+  {group:"Galaxy disk", open:true, help:"Flat rotation curve, exponential HI disk."},
+  {key:"nvmax", help:"Flat rotation speed.", label:"v_max", min:50, max:350, step:5, val:200, fmt:v=>fmt(v,0)+" km/s"},
+  {key:"nincl", help:"0 face-on (no rotation signal), 90 edge-on.", label:"Inclination", min:0, max:89, step:1, val:60, fmt:v=>fmt(v,0)+"°"},
+  {key:"nvsys", help:"Systemic velocity.", label:"v_sys", min:0, max:5000, step:50, val:1000, fmt:v=>fmt(v,0)+" km/s"},
+  {key:"nsig", help:"Gas velocity dispersion.", label:"σ_v", min:2, max:40, step:1, val:10, fmt:v=>fmt(v,0)+" km/s"},
+  {key:"nnoise", help:"Noise per voxel.", label:"Noise", min:0, max:0.3, step:0.01, val:0.05, fmt:v=>fmt(v,2)},
+], NN, () => scheduleLine());
+let nTimer=null, nToken=0;
+function scheduleLine(){ clearTimeout(nTimer); nTimer=setTimeout(runLine,90); }
+async function runLine(){
+  const token=++nToken;
+  const a=[NN.nvmax,NN.nincl,NN.nvsys,NN.nsig,NN.nnoise];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_line",a);
+  else flat=await apiFlat("/api/line",{vmax:a[0],incl:a[1],vsys:a[2],sigmav:a[3],noise:a[4]});
+  if(token!==nToken) return;
+  drawLine(flat);
+}
+function drawLine(flat){
+  const h=flat.slice(0,32), N=h[5]|0, NV=h[6]|0;
+  const mom0=flat.slice(32,32+N*N), mom1=flat.slice(32+N*N,32+2*N*N);
+  const spec=flat.slice(32+2*N*N,32+2*N*N+NV), vch=flat.slice(32+2*N*N+NV,32+2*N*N+2*NV);
+  document.getElementById("nstats").innerHTML=[
+    ["W50",fmt(h[0],0),"km/s"],["2 vmax sin i",fmt(h[1],0),"km/s"],
+    ["Velocity span",fmt(h[2],0),"km/s"],["Horn/dip",fmt(h[3],2),""],
+  ].map(([k,v,u])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join("");
+  const cv=document.getElementById("cv-line"),ctx=cv.getContext("2d");
+  ctx.fillStyle="#0b1020";ctx.fillRect(0,0,cv.width,cv.height);
+  const cw=(cv.width*0.55)/N, chh=cv.height/N, mx=Math.max(...mom0);
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const i=y*N+x; if(mom0[i]<=0) continue;
+    const t=Math.max(-1,Math.min(1,(mom1[i]-h[7])/(h[1]/2+1)));
+    const b=Math.min(mom0[i]/mx,1);
+    ctx.fillStyle=t<0?`rgb(${40+60*b|0},${80+120*b|0},${255*b|0})`:`rgb(${255*b|0},${80+80*b|0},${40*b|0})`;
+    ctx.fillRect(x*cw,cv.height-(y+1)*chh,cw+1,chh+1);
+  }
+  ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+  ctx.fillText("moment-1: blue approaching, red receding",10,20);
+  const x0=cv.width*0.6, w=cv.width*0.38, smx=Math.max(...spec);
+  ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2;ctx.beginPath();
+  for(let k=0;k<NV;k++){
+    const x=x0+w*k/(NV-1), y=cv.height-40-(cv.height-100)*spec[k]/smx;
+    k?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  }
+  ctx.stroke();
+  ctx.fillText("global HI profile",x0,20);
+  ctx.fillText(fmt(vch[0],0)+" km/s",x0,cv.height-12);
+  ctx.fillText(fmt(vch[NV-1],0),x0+w-60,cv.height-12);
+  document.getElementById("nexplain").innerHTML=
+    `<b>Double horn:</b> W50 = ${fmt(h[0],0)} km/s vs 2·v<sub>max</sub>·sin i = ${fmt(h[1],0)} km/s, horn/dip ${fmt(h[3],2)}. `+
+    (NN.nincl<20?`Nearly face-on: rotation projects away and the profile collapses to the dispersion width — inclination corrections dominate Tully–Fisher scatter here.`
+    :`Tilt toward face-on and watch the horns merge; the width measures v<sub>max</sub> only through sin i.`);
+}
+/* ---------- Solar Type II ---------- */
+const SS = {};
+makeSliders(document.getElementById("ssliders"), [
+  {group:"CME shock", open:true, help:"Plasma emission drifting through coronal density model."},
+  {key:"sshock", help:"Shock speed.", label:"Shock speed", min:200, max:3000, step:50, val:1000, fmt:v=>fmt(v,0)+" km/s"},
+  {key:"sstartr", help:"Start height in solar radii.", label:"Start height", min:1.1, max:3, step:0.1, val:1.5, fmt:v=>fmt(v,1)+" R☉"},
+  {key:"sharm", help:"Harmonic lane at 2f.", label:"Harmonic", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"on":"off"},
+], SS, () => scheduleSolar());
+let sTimer=null, sToken=0;
+function scheduleSolar(){ clearTimeout(sTimer); sTimer=setTimeout(runSolar,90); }
+async function runSolar(){
+  const token=++sToken;
+  const a=[SS.sshock,SS.sstartr,SS.sharm,0.05];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_solar",a);
+  else flat=await apiFlat("/api/solar",{shock:a[0],startr:a[1],harmonic:a[2],noise:a[3]});
+  if(token!==sToken) return;
+  drawSolar(flat);
+}
+function drawSolar(flat){
+  const h=flat.slice(0,32), NF=h[4]|0, NT=h[5]|0, ds=flat.slice(32,32+NF*NT);
+  document.getElementById("sstats").innerHTML=[
+    ["Start freq",fmt(h[0],0),"MHz"],["End freq (20 min)",fmt(h[1],0),"MHz"],
+    ["Drift rate",fmt(h[2],1),"MHz/min"],["Shock",fmt(h[3],0),"km/s"],
+  ].map(([k,v,u])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join("");
+  const cv=document.getElementById("cv-solar"),ctx=cv.getContext("2d");
+  const cw=cv.width/NT, chh=cv.height/NF, mx=Math.max(...ds);
+  for(let i=0;i<NF;i++)for(let t=0;t<NT;t++){
+    const v=Math.min(ds[i*NT+t]/mx,1);
+    ctx.fillStyle=`rgb(${20+v*235|0},${30+v*v*190|0},${90*(1-v)+30|0})`;
+    ctx.fillRect(t*cw,i*chh,cw+1,chh+1);
+  }
+  ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+  ctx.fillText("200 MHz",10,20);ctx.fillText("10 MHz",10,cv.height-10);
+  ctx.fillText("time 0 → 20 min",cv.width*0.6,cv.height-10);
+  document.getElementById("sexplain").innerHTML=
+    `<b>Drift ${fmt(h[2],1)} MHz/min</b> at ${fmt(h[0],0)} MHz for a ${fmt(h[3],0)} km/s shock. `+
+    `Faster shock = steeper drift, exactly proportionally; the harmonic lane at 2f confirms plasma emission vs other burst types. Inverting drift + density model is how Type II speeds are measured from Earth.`;
+}
 /* ---------- tabs / boot ---------- */
-const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor"), tabV = document.getElementById("tab-vlbi");
+const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor"), tabV = document.getElementById("tab-vlbi"), tabN = document.getElementById("tab-line"), tabS = document.getElementById("tab-solar");
 function showTab(which){
   tabR.classList.toggle("on", which==="radio");
   tabL.classList.toggle("on", which==="ligo");
   tabP.classList.toggle("on", which==="pulsar");
   tabE.classList.toggle("on", which==="eor");
   tabV.classList.toggle("on", which==="vlbi");
+  tabN.classList.toggle("on", which==="line");
+  tabS.classList.toggle("on", which==="solar");
   document.getElementById("sec-radio").style.display = which==="radio"?"":"none";
   document.getElementById("sec-ligo").style.display = which==="ligo"?"":"none";
   document.getElementById("sec-pulsar").style.display = which==="pulsar"?"":"none";
   document.getElementById("sec-eor").style.display = which==="eor"?"":"none";
   document.getElementById("sec-vlbi").style.display = which==="vlbi"?"":"none";
+  document.getElementById("sec-line").style.display = which==="line"?"":"none";
+  document.getElementById("sec-solar").style.display = which==="solar"?"":"none";
 }
 tabR.addEventListener("click", () => { showTab("radio"); scheduleRadio(); });
 tabL.addEventListener("click", () => { showTab("ligo"); scheduleLigo(); });
 tabP.addEventListener("click", () => { showTab("pulsar"); schedulePulsar(); });
 tabE.addEventListener("click", () => { showTab("eor"); scheduleEor(); });
 tabV.addEventListener("click", () => { showTab("vlbi"); scheduleVlbi(); });
+tabN.addEventListener("click", () => { showTab("line"); scheduleLine(); });
+tabS.addEventListener("click", () => { showTab("solar"); scheduleSolar(); });
 // ---- Scenario save/load + share link (format v1) ----
 let curTab = "radio";
 const _showTab = showTab;
@@ -1089,7 +1225,7 @@ function collectScenario(){
     array:+document.getElementById("array").value,
     sky:+document.getElementById("sky").value,
     scamp:document.getElementById("scamp").checked?1:0};
-  for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V]]){
+  for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V],["NN",NN],["SS",SS]]){
     sc[name] = {};
     for(const k in store) if(typeof store[k] === "number") sc[name][k] = store[k];
   }
@@ -1100,16 +1236,37 @@ function applyScenario(sc){
   document.getElementById("array").value = sc.array ?? 2;
   document.getElementById("sky").value = sc.sky ?? 1;
   document.getElementById("scamp").checked = !!sc.scamp;
-  for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V]])
+  for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V],["NN",NN],["SS",SS]])
     for(const k in (sc[name]||{})) setSlider(store, k, sc[name][k]);
   showTab(sc.tab || "radio");
-  scheduleRadio(); scheduleLigo(); schedulePulsar(); scheduleEor(); scheduleVlbi();
+  scheduleRadio(); scheduleLigo(); schedulePulsar(); scheduleEor(); scheduleVlbi(); scheduleLine(); scheduleSolar();
   return true;
 }
 function scenarioHash(sc){
   return "#" + btoa(unescape(encodeURIComponent(JSON.stringify(sc))))
     .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 }
+const TOUR = [
+  ["radio","1/7 Radio: uv coverage → dirty beam → CLEAN. Try the presets: self-cal rescue, RFI game, ionosphere."],
+  ["ligo","2/7 LIGO: noise budget, squeezing, network localization, matched filter + bank, Fisher PE, stochastic, burst veto."],
+  ["pulsar","3/7 Pulsar: scintillation dynamic spectrum, DM sweep, gating gain."],
+  ["eor","4/7 21 cm EoR: foreground wedge vs EoR window, avoidance vs subtraction."],
+  ["vlbi","5/7 VLBI: delay-rate fringe search and phase referencing."],
+  ["line","6/7 HI line cube: moment-1 velocity field and double-horn profile."],
+  ["solar","7/7 Solar Type II: plasma-emission drift measures CME shock speed."],
+];
+let tourIdx = -1;
+document.getElementById("btn-tour").addEventListener("click", () => {
+  tourIdx = (tourIdx + 1) % TOUR.length;
+  const [tab, text] = TOUR[tourIdx];
+  showTab(tab);
+  ({radio:scheduleRadio,ligo:scheduleLigo,pulsar:schedulePulsar,eor:scheduleEor,
+    vlbi:scheduleVlbi,line:scheduleLine,solar:scheduleSolar})[tab]();
+  document.getElementById("btn-tour").textContent =
+    tourIdx === TOUR.length-1 ? "🎓 Tour ✓ (restart)" : "🎓 Next: " + text.split(" ")[0];
+  document.getElementById("btn-tour").title = text;
+  alert(text);
+});
 document.getElementById("btn-share").addEventListener("click", async () => {
   const url = location.href.split("#")[0] + scenarioHash(collectScenario());
   try { await navigator.clipboard.writeText(url);

@@ -99,6 +99,7 @@ pub extern "C" fn interf_ligo(
     network: f64, src_lat: f64, src_lon: f64, psi_deg: f64, iota_deg: f64,
     omega_log10: f64, stoch_years: f64, stoch_pair: f64,
     mf_ratio: f64, mf_inject: f64, bank_n: f64,
+    burst_amp: f64, burst_f0: f64, burst_q: f64,
 ) -> *const f64 {
     let inp = LigoInput {
         arm_km,
@@ -124,6 +125,9 @@ pub extern "C" fn interf_ligo(
         mf_ratio,
         mf_inject,
         bank_n,
+        burst_amp,
+        burst_f0,
+        burst_q,
     };
     store(flatten_ligo(&simulate_ligo(&inp)))
 }
@@ -162,4 +166,22 @@ pub extern "C" fn interf_vlbi(
     let inp = VlbiInput { snr_vis, delay_ns, rate_mhz, bw_mhz, tint_s,
         target_ratio, cycle_min, coh_min, seed: 42 };
     store(flatten_vlbi(&simulate_vlbi(&inp)))
+}
+
+#[no_mangle]
+pub extern "C" fn interf_line(
+    vmax: f64, incl_deg: f64, vsys: f64, sigma_v: f64, noise: f64,
+) -> *const f64 {
+    let inp = crate::line::LineInput { vmax, incl_deg, vsys, sigma_v,
+        noise, seed: 42 };
+    store(crate::line::flat_line(&crate::line::simulate_line(&inp)))
+}
+
+#[no_mangle]
+pub extern "C" fn interf_solar(
+    shock_kms: f64, start_r: f64, harmonic: f64, noise: f64,
+) -> *const f64 {
+    let inp = crate::solar::SolarInput { shock_kms, start_r, harmonic,
+        noise, seed: 42 };
+    store(crate::solar::flat_solar(&crate::solar::simulate_solar(&inp)))
 }

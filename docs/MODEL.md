@@ -130,6 +130,10 @@ Högbom CLEAN → restored image + residual.
   screen flux 1.93 dyn 316. Estimated phases are effective phases
   fitting the smeared model, not the true screen (baseline phase
   error vs truth ~66 deg) — flux recovery is the honest metric.
+- **Burst/glitch**: sine-Gaussian excess power vs chirp MF + chi2
+  veto. **HI line cube**: rotating disk, moment maps, W50=339 vs
+  346 km/s expected, horn/dip 2.2. **Solar Type II**: plasma drift
+  -9.7 MHz/min at 1000 km/s from 51 MHz. **Guided tour** 7 tabs.
 - **Template bank**: Mc ratio 0.95-1.05 log-spaced; 50 templates
   recover 81% BNS SNR (0.2% spacing still loses 19% - why real
   banks are huge), best ratio locates Mc; trials noise max grows
@@ -240,7 +244,7 @@ Waveform: Newtonian chirp, merger at t = 0.
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 91/91)
+## Validation anchors (`interf validate`, 99/99)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux
