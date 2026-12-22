@@ -395,6 +395,7 @@ makeSliders(document.getElementById("lsliders"), [
   {group:"Matched-filter search game", open:false, help:"Inject the binary into coloured noise and search with a template. Tune template chirp mass to recover the SNR."},
   {key:"mfratio", help:"Template/injected chirp mass. 1.00 exact; 1.10 loses most SNR.", label:"Template Mc ratio", min:0.8, max:1.2, step:0.005, val:1, fmt:v=>fmt(v,3)},
   {key:"mfinject", help:"Off = noise only: see the false-alarm floor.", label:"Inject signal", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"on":"noise only"},
+  {key:"bank", help:"Templates log-spaced in Mc ratio 0.95-1.05. Even 0.5% spacing loses most SNR for BNS. Denser bank recovers more, trials factor raises false-alarm floor.", label:"Bank size", min:1, max:200, step:1, val:50, fmt:v=>fmt(v,0)},
 ], L, () => scheduleLigo());
 
 /* ---------- radio ---------- */
@@ -739,11 +740,11 @@ async function runLigo(){
   const token = ++lToken;
   const a = [Math.pow(10,L.arm), Math.pow(10,L.power), L.mass, L.temp,
              Math.pow(10,L.coat), Math.pow(10,L.seis), L.m1, L.m2, Math.pow(10,L.dist),
-             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota, L.omega, L.stochy, L.pair, L.mfratio, L.mfinject];
+             L.sqdb, L.sqmode, L.sqloss, L.net, L.srclat, L.srclon, L.psi, L.iota, L.omega, L.stochy, L.pair, L.mfratio, L.mfinject, L.bank];
   let flat;
   if(wasm) flat = wasmFlat("interf_ligo", a);
   else flat = await apiFlat("/api/ligo", {arm:a[0],power:a[1],mass:a[2],temp:a[3],
-    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16],omega:a[17],stochy:a[18],pair:a[19],mfratio:a[20],mfinject:a[21]});
+    coat:a[4],seis:a[5],m1:a[6],m2:a[7],dist:a[8],sqdb:a[9],sqmode:a[10],sqloss:a[11],net:a[12],srclat:a[13],srclon:a[14],psi:a[15],iota:a[16],omega:a[17],stochy:a[18],pair:a[19],mfratio:a[20],mfinject:a[21],bank:a[22]});
   if(token !== lToken) return;
   drawLigo(flat);
 }
@@ -848,6 +849,8 @@ function drawLigo(flat){
     ["σ Mc (Fisher)", fmt(h[47],2), "%"],
     ["σ distance", fmt(h[48],1), "%"],
     ["σ tc", fmt(h[49],2), "ms"],
+    ["Bank best SNR", fmt(h[51],1), "σ"],
+    ["Bank Mc ratio", fmt(h[52],3), ""],
     ["90% sky area", h[27] > 5000 ? "ring" : fmt(h[27],0), h[27] > 5000 ? "timing only" : "deg²"],
   ]);
   let msg = `Sensitivity bottoms out at <b>${sci(h[0])} /√Hz near ${fmt(h[1],0)} Hz</b> — a displacement of ${sci(h[15])} m/√Hz, about 1/1000 of a proton radius. A 1.4+1.4 M☉ binary is visible (SNR 8, averaged over sky and orientation) to <b>${fmt(h[4],0)} Mpc</b>; optimally oriented, ${fmt(h[3],0)} Mpc. This binary gives SNR <b>${fmt(h[5],1)}</b> in one detector${h[5]>=8?" — a detection":" — below the usual SNR ≈ 8 threshold"}.`;

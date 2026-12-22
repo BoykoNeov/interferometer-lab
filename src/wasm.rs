@@ -98,7 +98,7 @@ pub extern "C" fn interf_ligo(
     squeeze_db: f64, squeeze_mode: f64, squeeze_loss_pct: f64,
     network: f64, src_lat: f64, src_lon: f64, psi_deg: f64, iota_deg: f64,
     omega_log10: f64, stoch_years: f64, stoch_pair: f64,
-    mf_ratio: f64, mf_inject: f64,
+    mf_ratio: f64, mf_inject: f64, bank_n: f64,
 ) -> *const f64 {
     let inp = LigoInput {
         arm_km,
@@ -123,6 +123,7 @@ pub extern "C" fn interf_ligo(
         stoch_pair,
         mf_ratio,
         mf_inject,
+        bank_n,
     };
     store(flatten_ligo(&simulate_ligo(&inp)))
 }

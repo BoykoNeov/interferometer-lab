@@ -138,7 +138,7 @@ fn main() {
             println!("delays ms vs geocentre: H {:.2} L {:.2} V {:.2} K {:.2} I {:.2}",
                 h[33], h[34], h[35], h[36], h[37]);
             println!("stochastic SNR {:.2} (Omega sens {:.1e}); MF recovered {:.1} vs analytic {:.1}; Fisher sigma Mc {:.5}% D {:.1}% tc {:.2} ms",
-                h[40], h[41], h[43], h[44], h[47], h[48], h[49]);
+                h[40], h[41], h[43], h[44], h[47], h[48], h[49]); println!("bank {:.1} ratio {:.3} trials {:.1}", h[51], h[52], h[53]);
         }
         _ => {
             eprintln!("usage: interf validate | radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal] | ligo [m1] [m2] [Mpc]");

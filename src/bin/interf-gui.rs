@@ -113,6 +113,7 @@ fn handle(mut stream: std::net::TcpStream) {
             stoch_pair: g("pair", d.stoch_pair),
             mf_ratio: g("mfratio", d.mf_ratio),
             mf_inject: g("mfinject", d.mf_inject),
+            bank_n: g("bank", d.bank_n),
         };
         ("application/json", flat_to_json(&flatten_ligo(&simulate_ligo(&inp))))
     } else if let Some(q) = path.strip_prefix("/api/pulsar?") {

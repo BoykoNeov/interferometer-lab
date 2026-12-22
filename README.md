@@ -9,7 +9,7 @@ desktop and the browser.
 - **Windows**: double-click `interf-gui.exe` — opens the lab in your browser,
   fully offline. Close the console window to stop it.
 - **Web**: open `web/index.html` (single file, WASM core embedded).
-- **CLI**: `interf validate` (88 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
+- **CLI**: `interf validate` (91 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
   `interf ligo [m1] [m2] [distance_Mpc]`.
 
 ## Build
@@ -60,6 +60,7 @@ Requires Rust (https://rustup.rs) once; no crates are downloaded.
 20. *Bandpass+delay*: Errors group, 8 channels, calibration on/off.
 21. *Fisher PE*: sigma Mc/D/tc stat cards (LIGO tab).
 22. *Share link / Save / Load*: scenario JSON in URL hash or file.
+23. *Template bank*: bank size slider in matched-filter group.
 4. LIGO tab: sweep laser power and watch shot noise vs radiation pressure
    trade off; compare O1 → design → Cosmic Explorer BNS range.
 

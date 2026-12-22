@@ -130,6 +130,10 @@ Högbom CLEAN → restored image + residual.
   screen flux 1.93 dyn 316. Estimated phases are effective phases
   fitting the smeared model, not the true screen (baseline phase
   error vs truth ~66 deg) — flux recovery is the honest metric.
+- **Template bank**: Mc ratio 0.95-1.05 log-spaced; 50 templates
+  recover 81% BNS SNR (0.2% spacing still loses 19% - why real
+  banks are huge), best ratio locates Mc; trials noise max grows
+  sqrt(2 ln(81N)).
 - **Fisher PE**: 4-param (lnMc, lnD, tc, phic) Fisher matrix from
   inspiral phase/amplitude derivatives, scaled to network SNR.
   BNS 100 Mpc HLV design: sigma Mc 0.0024%, sigma D 2.5% (lower
@@ -236,7 +240,7 @@ Waveform: Newtonian chirp, merger at t = 0.
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 88/88)
+## Validation anchors (`interf validate`, 91/91)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux

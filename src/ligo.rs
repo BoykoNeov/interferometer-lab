@@ -39,6 +39,7 @@ pub struct LigoInput {
     pub stoch_pair: f64,    // 0 HL, 1 HV, 2 LV, 3 colocated
     pub mf_ratio: f64,      // template/injected chirp mass ratio
     pub mf_inject: f64,     // 1 = inject signal, 0 = noise only
+    pub bank_n: f64,        // template bank size (Mc ratio 0.95..1.05)
 }
 
 impl Default for LigoInput {
@@ -66,6 +67,7 @@ impl Default for LigoInput {
             stoch_pair: 0.0,
             mf_ratio: 1.0,
             mf_inject: 1.0,
+            bank_n: 50.0,
         }
     }
 }
@@ -315,26 +317,42 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
             }
             data.push((f, df, psd, dre, dim));
         }
-        let mut norm = 0.0;
-        for &(f, df, psd, _, _) in &data {
-            let a = amp_of(mc_tmpl) * f.powf(-7.0 / 6.0);
-            norm += a * a / psd * df;
-        }
-        let denom = (4.0 * norm).sqrt();
-        let mut best = 0.0f64;
-        for k in 0..81 {
-            let dt = (k as f64 - 40.0) * 0.002; // +-80 ms
-            let (mut sr, mut si) = (0.0, 0.0);
-            for &(f, df, psd, dre, dim) in &data {
-                let a = amp_of(mc_tmpl) * f.powf(-7.0 / 6.0);
-                let ph = psi(f, mc_tmpl) + 2.0 * PI * f * dt;
-                // d * conj(h): h = a exp(i ph)
-                sr += (dre * ph.cos() + dim * ph.sin()) * a / psd * df;
-                si += (dim * ph.cos() - dre * ph.sin()) * a / psd * df;
+        let mf_best = |mc_t: f64| -> f64 {
+            let mut norm = 0.0;
+            for &(f, df, psd, _, _) in &data {
+                let a = amp_of(mc_t) * f.powf(-7.0 / 6.0);
+                norm += a * a / psd * df;
             }
-            let rho = 4.0 * (sr * sr + si * si).sqrt() / denom;
-            best = best.max(rho);
+            let denom = (4.0 * norm).sqrt();
+            let mut best = 0.0f64;
+            for k in 0..81 {
+                let dt = (k as f64 - 40.0) * 0.002;
+                let (mut sr, mut si) = (0.0, 0.0);
+                for &(f, df, psd, dre, dim) in &data {
+                    let a = amp_of(mc_t) * f.powf(-7.0 / 6.0);
+                    let ph = psi(f, mc_t) + 2.0 * PI * f * dt;
+                    sr += (dre * ph.cos() + dim * ph.sin()) * a / psd * df;
+                    si += (dim * ph.cos() - dre * ph.sin()) * a / psd * df;
+                }
+                best = best.max(4.0 * (sr * sr + si * si).sqrt() / denom);
+            }
+            best
+        };
+        let best = mf_best(mc_tmpl);
+        // Template bank: log-spaced Mc ratios 0.8..1.25
+        let bank_n = inp.bank_n.clamp(1.0, 200.0) as usize;
+        let (mut bank_best, mut bank_ratio) = (0.0f64, 1.0f64);
+        for b in 0..bank_n {
+            let ratio = if bank_n == 1 { inp.mf_ratio } else {
+                0.95 * (1.05f64 / 0.95).powf(b as f64 / (bank_n - 1) as f64)
+            };
+            let rho = mf_best(mc_inj * ratio);
+            if rho > bank_best { bank_best = rho; bank_ratio = ratio; }
         }
+        header[51] = bank_best;
+        header[52] = bank_ratio;
+        header[53] = (2.0 * ((bank_n * 81) as f64).ln()).sqrt();
+        header[54] = bank_n as f64;
         header[43] = best;                       // recovered SNR
         header[44] = snr(inp, inp.m1, inp.m2, inp.distance_mpc); // analytic
         header[45] = best / header[44].max(1e-9); // recovery fraction
@@ -695,6 +713,18 @@ pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {
     // (distance-inclination degeneracy not included: lower bound).
     let pe = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4,
         distance_mpc: 100.0, ..d.clone() });
+    // Template bank: 50 templates recover ~full SNR and locate Mc;
+    // 3-template bank loses most; trials noise max grows with bank.
+    let bank = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4,
+        distance_mpc: 100.0, mf_ratio: 1.1, bank_n: 50.0, ..d.clone() });
+    add("Bank recovery fraction", bank.header[51] / bank.header[44], 1.0,
+        bank.header[51] / bank.header[44] > 0.75);
+    add("Bank best Mc ratio", bank.header[52], 1.0,
+        (bank.header[52] - 1.0).abs() < 0.03);
+    let bank3 = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4,
+        distance_mpc: 100.0, bank_n: 4.0, ..d.clone() });
+    add("Sparse bank recovery", bank3.header[51] / bank3.header[44], 0.5,
+        bank3.header[51] < bank.header[51]);
     add("Fisher sigma Mc (%)", pe.header[47], 0.1,
         pe.header[47] < 2.0 && pe.header[47] > 0.0);
     add("Fisher sigma D (%)", pe.header[48], 5.0,

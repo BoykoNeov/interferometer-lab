@@ -95,3 +95,4 @@
 - **D27** Bandpass calibration solves against true model (idealized calibrator); real transfer adds calibrator SNR/structure errors.
 - **D28** Fisher PE is inspiral-only, 4 params, no spin/inclination; sigma(D) is a lower bound.
 - **D29** Scenario format v1: all five tabs' sliders + array/sky/scamp/tab as JSON; share link = base64url in URL hash; save/load JSON file. UI-only, no core change.
+- **D30** Bank is 1-D in Mc only (no eta/spin); spacing lesson is the point.
