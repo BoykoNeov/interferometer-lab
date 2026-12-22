@@ -97,3 +97,4 @@
 - **D29** Scenario format v1: all five tabs' sliders + array/sky/scamp/tab as JSON; share link = base64url in URL hash; save/load JSON file. UI-only, no core change.
 - **D30** Bank is 1-D in Mc only (no eta/spin); spacing lesson is the point.
 - **D31** Burst chi2 is energy-ratio proxy, not full TF chi2. HI disk flat curve + exponential density. Solar density Newkirk-like.
+- **D32** FRB/CMB/PTA analytic cores; PTA SNR illustrative scaling, HD curve exact.

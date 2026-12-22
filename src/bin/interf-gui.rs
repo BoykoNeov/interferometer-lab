@@ -170,6 +170,33 @@ fn handle(mut stream: std::net::TcpStream) {
         };
         ("application/json", flat_to_json(&interferometer::solar::flat_solar(
             &interferometer::solar::simulate_solar(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/frb?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::frb::FrbInput::default();
+        let inp = interferometer::frb::FrbInput {
+            dm: g("dm", d.dm), width_ms: g("width", d.width_ms),
+            scatter_ms: g("scatter", d.scatter_ms),
+            freq_ghz: g("freq", d.freq_ghz), bw_mhz: g("bw", d.bw_mhz),
+            dedisperse: g("dedisp", d.dedisperse), seed: 42 };
+        ("application/json", flat_to_json(&interferometer::frb::flat_frb(
+            &interferometer::frb::simulate_frb(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/cmb?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::cmb::CmbInput::default();
+        let inp = interferometer::cmb::CmbInput {
+            y: g("y", d.y), te_kev: g("te", d.te_kev),
+            omega_b: g("omegab", d.omega_b) };
+        ("application/json", flat_to_json(&interferometer::cmb::flat_cmb(
+            &interferometer::cmb::simulate_cmb(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/pta?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::pta::PtaInput::default();
+        let inp = interferometer::pta::PtaInput {
+            n_pulsar: g("n", d.n_pulsar), a_gwb: g("a", d.a_gwb),
+            years: g("years", d.years), noise_ns: g("noise", d.noise_ns),
+            seed: 42 };
+        ("application/json", flat_to_json(&interferometer::pta::flat_pta(
+            &interferometer::pta::simulate_pta(&inp))))
     } else if path == "/" || path.starts_with("/index") {
         ("text/html; charset=utf-8", UI.to_string())
     } else {

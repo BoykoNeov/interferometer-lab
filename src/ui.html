@@ -72,6 +72,10 @@
   <button class="tab" id="tab-vlbi">VLBI fringe-fit</button>
   <button class="tab" id="tab-line">HI line cube</button>
   <button class="tab" id="tab-solar">Solar Type II</button>
+  <button class="tab" id="tab-frb">FRB</button>
+  <button class="tab" id="tab-cmb">CMB / SZE</button>
+  <button class="tab" id="tab-pta">PTA</button>
+  <button class="tab" id="btn-report" title="Download Markdown report of current scenario">📄 Report</button>
   <button class="tab" id="btn-tour" title="Guided tour across all tabs">🎓 Tour</button>
   <span style="flex:1"></span>
   <button class="tab" id="btn-share" title="Copy a link encoding every slider, array, sky and tab">🔗 Copy share link</button>
@@ -279,6 +283,28 @@
     <div class="explain" id="sexplain"></div>
   </div>
 </div>
+
+<section id="sec-frb" style="display:none"><div class="layout">
+  <div class="panel"><h2>Controls</h2><div id="fsliders"></div></div>
+  <div><div class="stats" id="fstats"></div>
+    <div class="fig"><h3>FRB waterfall</h3><p>Dispersion sweeps the burst across the band (t ∝ DM ν⁻²); dedispersion realigns it. Scattering adds a ν⁻⁴ tail. DM excess over the Milky Way estimates redshift (Macquart relation).</p>
+    <canvas class="chart" id="cv-frb" width="900" height="520"></canvas></div>
+    <div class="explain" id="fexplain"></div></div>
+</div></section>
+<section id="sec-cmb" style="display:none"><div class="layout">
+  <div class="panel"><h2>Controls</h2><div id="csliders"></div></div>
+  <div><div class="stats" id="cstats"></div>
+    <div class="fig"><h3>SZ spectrum + acoustic peaks</h3><p>Thermal SZ: decrement below 217 GHz, increment above, null at 217 — frequency signature no foreground mimics. Right: acoustic peaks, odd/even ratio set by baryon density.</p>
+    <canvas class="chart" id="cv-cmb" width="900" height="520"></canvas></div>
+    <div class="explain" id="cexplain"></div></div>
+</div></section>
+<section id="sec-pta" style="display:none"><div class="layout">
+  <div class="panel"><h2>Controls</h2><div id="tsliders"></div></div>
+  <div><div class="stats" id="tstats"></div>
+    <div class="fig"><h3>Hellings–Downs correlation</h3><p>Nanohertz GW background correlates pulsar timing residuals with angular separation — the Hellings–Downs curve, positive at 0°/180°, negative near 90°. Detected by NANOGrav/EPTA/PPTA in 2023.</p>
+    <canvas class="chart" id="cv-pta" width="900" height="520"></canvas></div>
+    <div class="explain" id="texplain"></div></div>
+</div></section>
 </section>
 </main>
 
@@ -1191,8 +1217,127 @@ function drawSolar(flat){
     `<b>Drift ${fmt(h[2],1)} MHz/min</b> at ${fmt(h[0],0)} MHz for a ${fmt(h[3],0)} km/s shock. `+
     `Faster shock = steeper drift, exactly proportionally; the harmonic lane at 2f confirms plasma emission vs other burst types. Inverting drift + density model is how Type II speeds are measured from Earth.`;
 }
+
+/* ---------- FRB / CMB / PTA ---------- */
+function statCards(id, rows){
+  document.getElementById(id).innerHTML = rows.map(([k,v,u]) =>
+    `<div class="stat"><div class="k">${k}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join("");
+}
+const FF = {};
+makeSliders(document.getElementById("fsliders"), [
+  {group:"Burst", open:true, help:"DM, width, scattering."},
+  {key:"fdm", help:"Dispersion measure.", label:"DM", min:50, max:3000, step:10, val:500, fmt:v=>fmt(v,0)},
+  {key:"fwidth", help:"Intrinsic width.", label:"Width", min:0.1, max:10, step:0.1, val:1, fmt:v=>fmt(v,1)+" ms"},
+  {key:"fscatter", help:"Scattering time at 1.4 GHz.", label:"Scattering", min:0, max:10, step:0.1, val:1, fmt:v=>fmt(v,1)+" ms"},
+  {key:"fdedisp", help:"Dedisperse profile.", label:"Dedisperse", min:0, max:1, step:1, val:1, fmt:v=>v>0.5?"on":"off"},
+], FF, () => scheduleFrb());
+let fTimer=null, fToken=0;
+function scheduleFrb(){ clearTimeout(fTimer); fTimer=setTimeout(runFrb,90); }
+async function runFrb(){
+  const token=++fToken, a=[FF.fdm,FF.fwidth,FF.fscatter,1.4,400,FF.fdedisp];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_frb",a);
+  else flat=await apiFlat("/api/frb",{dm:a[0],width:a[1],scatter:a[2],freq:a[3],bw:a[4],dedisp:a[5]});
+  if(token!==fToken) return;
+  const h=flat.slice(0,32), NF=h[4]|0, NT=h[5]|0, wf=flat.slice(32,32+NF*NT);
+  statCards("fstats",[["Sweep",fmt(h[0],0),"ms"],["Profile peak",fmt(h[1],2),""],["z (Macquart)",fmt(h[2],2),""],["Scattering",fmt(h[3],1),"ms"]]);
+  const cv=document.getElementById("cv-frb"),ctx=cv.getContext("2d");
+  const cw=cv.width/NT, chh=cv.height/NF, mx=Math.max(...wf);
+  for(let i=0;i<NF;i++)for(let t=0;t<NT;t++){
+    const v=Math.min(wf[i*NT+t]/mx,1);
+    ctx.fillStyle=`rgb(${20+v*235|0},${30+v*v*190|0},${90*(1-v)+30|0})`;
+    ctx.fillRect(t*cw,i*chh,cw+1,chh+1);
+  }
+  ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+  ctx.fillText("1.6 GHz",10,20);ctx.fillText("1.2 GHz",10,cv.height-10);
+  ctx.fillText("time → "+fmt(h[6],0)+" ms",cv.width*0.6,cv.height-10);
+  document.getElementById("fexplain").innerHTML=
+    `<b>Sweep ${fmt(h[0],0)} ms</b> across 400 MHz at DM ${fmt(FF.fdm,0)}; dedispersed peak ${fmt(h[1],2)}. `+
+    `Excess DM implies z ≈ ${fmt(h[2],2)} — FRBs as cosmic baryometers. Toggle dedispersion off to see the signal smear away.`;
+}
+const CC = {};
+makeSliders(document.getElementById("csliders"), [
+  {group:"Cluster + cosmology", open:true, help:"SZ y-parameter and baryon density."},
+  {key:"cy", help:"Compton y x1e-4.", label:"y ×10⁻⁴", min:0.1, max:5, step:0.1, val:1, fmt:v=>fmt(v,1)},
+  {key:"comegab", help:"Baryon density: odd/even peak ratio.", label:"Ω_b h²", min:0.01, max:0.04, step:0.001, val:0.022, fmt:v=>fmt(v,3)},
+], CC, () => scheduleCmb());
+let cTimer=null, cToken=0;
+function scheduleCmb(){ clearTimeout(cTimer); cTimer=setTimeout(runCmb,90); }
+async function runCmb(){
+  const token=++cToken, a=[CC.cy,5,CC.comegab];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_cmb",a);
+  else flat=await apiFlat("/api/cmb",{y:a[0],te:a[1],omegab:a[2]});
+  if(token!==cToken) return;
+  const h=flat.slice(0,32), n=h[3]|0;
+  const spec=flat.slice(32,32+2*n), dl=flat.slice(32+2*n,32+4*n);
+  statCards("cstats",[["SZ null",fmt(h[0],0),"GHz"],["ΔT 150 GHz",fmt(h[1],0),"µK"],["Peak1/Peak2",fmt(h[2],2),""]]);
+  const cv=document.getElementById("cv-cmb"),ctx=cv.getContext("2d");
+  ctx.fillStyle="#0b1020";ctx.fillRect(0,0,cv.width,cv.height);
+  const plot=(data,x0,w,logx,color,label)=>{
+    let mn=1e30,mx=-1e30;
+    for(let i=0;i<n;i++){mn=Math.min(mn,data[2*i+1]);mx=Math.max(mx,data[2*i+1]);}
+    const lx0=Math.log10(data[0]), lx1=Math.log10(data[2*(n-1)]);
+    ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+    for(let i=0;i<n;i++){
+      const x=x0+w*(Math.log10(data[2*i])-lx0)/(lx1-lx0);
+      const y=cv.height-40-(cv.height-100)*(data[2*i+1]-mn)/(mx-mn);
+      i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+    }
+    ctx.stroke();ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+    ctx.fillText(label,x0+8,20);
+  };
+  plot(spec,0,cv.width*0.48,true,"#ffb35c","SZ ΔT(ν) µK, null "+fmt(h[0],0)+" GHz");
+  plot(dl,cv.width*0.52,cv.width*0.46,true,"#7fd4ff","D_ℓ acoustic peaks");
+  document.getElementById("cexplain").innerHTML=
+    `<b>SZ null at ${fmt(h[0],0)} GHz</b>, ΔT(150 GHz) = ${fmt(h[1],0)} µK at y=${fmt(CC.cy,1)}×10⁻⁴. `+
+    `Peak1/peak2 = ${fmt(h[2],2)}: raise Ω_b and odd peaks grow — baryons load the acoustic oscillator.`;
+}
+const TT = {};
+makeSliders(document.getElementById("tsliders"), [
+  {group:"Array", open:true, help:"Pulsars, background amplitude, span, noise."},
+  {key:"tn", help:"Number of pulsars.", label:"Pulsars", min:10, max:200, step:1, val:67, fmt:v=>fmt(v,0)},
+  {key:"ta", help:"GWB amplitude x1e-15.", label:"A_GWB ×10⁻¹⁵", min:0.5, max:5, step:0.1, val:2.4, fmt:v=>fmt(v,1)},
+  {key:"tyears", help:"Timing span.", label:"Span", min:5, max:30, step:1, val:15, fmt:v=>fmt(v,0)+" yr"},
+  {key:"tnoise", help:"Residual noise.", label:"Noise", min:20, max:500, step:10, val:100, fmt:v=>fmt(v,0)+" ns"},
+], TT, () => schedulePta());
+let tTimer=null, tToken=0;
+function schedulePta(){ clearTimeout(tTimer); tTimer=setTimeout(runPta,90); }
+async function runPta(){
+  const token=++tToken, a=[TT.tn,TT.ta,TT.tyears,TT.tnoise];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_pta",a);
+  else flat=await apiFlat("/api/pta",{n:a[0],a:a[1],years:a[2],noise:a[3]});
+  if(token!==tToken) return;
+  const h=flat.slice(0,32), nb=h[4]|0, bins=flat.slice(32,32+3*nb);
+  statCards("tstats",[["HD(0°)",fmt(h[0],2),""],["HD(90°)",fmt(h[1],2),""],["HD(180°)",fmt(h[2],2),""],["Detection SNR",fmt(h[3],1),"σ"],["χ²/dof",fmt(h[5],1),""]]);
+  const cv=document.getElementById("cv-pta"),ctx=cv.getContext("2d");
+  ctx.fillStyle="#0b1020";ctx.fillRect(0,0,cv.width,cv.height);
+  const X=t=>60+(cv.width-100)*t/180, Y=v=>cv.height/2-v*(cv.height*0.8);
+  ctx.strokeStyle="#445";ctx.beginPath();ctx.moveTo(60,Y(0));ctx.lineTo(cv.width-40,Y(0));ctx.stroke();
+  ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2;ctx.beginPath();
+  for(let t=0;t<=180;t+=3){
+    const x=(1-Math.cos(t*Math.PI/180))/2;
+    const hd=0.5-0.25*x+1.5*x*Math.log(Math.max(x,1e-9));
+    t?ctx.lineTo(X(t),Y(hd)):ctx.moveTo(X(t),Y(hd));
+  }
+  ctx.stroke();
+  ctx.fillStyle="#ffb35c";
+  for(let b=0;b<nb;b++){
+    const th=bins[3*b], m=bins[3*b+1], e=bins[3*b+2];
+    ctx.fillRect(X(th)-3,Y(m)-3,6,6);
+    ctx.strokeStyle="#ffb35c";ctx.beginPath();
+    ctx.moveTo(X(th),Y(m-e));ctx.lineTo(X(th),Y(m+e));ctx.stroke();
+  }
+  ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+  ctx.fillText("angular separation →",60,cv.height-12);
+  ctx.fillText("Hellings–Downs",60,20);
+  document.getElementById("texplain").innerHTML=
+    `<b>SNR ${fmt(h[3],1)}σ</b> with ${fmt(TT.tn,0)} pulsars over ${fmt(TT.tyears,0)} yr. `+
+    `The dip near 90° is the smoking gun — clock errors give flat correlation, ephemeris errors a dipole; only GWs give Hellings–Downs.`;
+}
 /* ---------- tabs / boot ---------- */
-const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor"), tabV = document.getElementById("tab-vlbi"), tabN = document.getElementById("tab-line"), tabS = document.getElementById("tab-solar");
+const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor"), tabV = document.getElementById("tab-vlbi"), tabN = document.getElementById("tab-line"), tabS = document.getElementById("tab-solar"), tabF = document.getElementById("tab-frb"), tabC = document.getElementById("tab-cmb"), tabT = document.getElementById("tab-pta");
 function showTab(which){
   tabR.classList.toggle("on", which==="radio");
   tabL.classList.toggle("on", which==="ligo");
@@ -1201,6 +1346,9 @@ function showTab(which){
   tabV.classList.toggle("on", which==="vlbi");
   tabN.classList.toggle("on", which==="line");
   tabS.classList.toggle("on", which==="solar");
+  tabT.classList.toggle("on", which==="pta");
+  tabC.classList.toggle("on", which==="cmb");
+  tabF.classList.toggle("on", which==="frb");
   document.getElementById("sec-radio").style.display = which==="radio"?"":"none";
   document.getElementById("sec-ligo").style.display = which==="ligo"?"":"none";
   document.getElementById("sec-pulsar").style.display = which==="pulsar"?"":"none";
@@ -1208,6 +1356,9 @@ function showTab(which){
   document.getElementById("sec-vlbi").style.display = which==="vlbi"?"":"none";
   document.getElementById("sec-line").style.display = which==="line"?"":"none";
   document.getElementById("sec-solar").style.display = which==="solar"?"":"none";
+  document.getElementById("sec-pta").style.display = which==="pta"?"":"none";
+  document.getElementById("sec-cmb").style.display = which==="cmb"?"":"none";
+  document.getElementById("sec-frb").style.display = which==="frb"?"":"none";
 }
 tabR.addEventListener("click", () => { showTab("radio"); scheduleRadio(); });
 tabL.addEventListener("click", () => { showTab("ligo"); scheduleLigo(); });
@@ -1216,6 +1367,9 @@ tabE.addEventListener("click", () => { showTab("eor"); scheduleEor(); });
 tabV.addEventListener("click", () => { showTab("vlbi"); scheduleVlbi(); });
 tabN.addEventListener("click", () => { showTab("line"); scheduleLine(); });
 tabS.addEventListener("click", () => { showTab("solar"); scheduleSolar(); });
+tabF.addEventListener("click", () => { showTab("frb"); scheduleFrb(); });
+tabC.addEventListener("click", () => { showTab("cmb"); scheduleCmb(); });
+tabT.addEventListener("click", () => { showTab("pta"); schedulePta(); });
 // ---- Scenario save/load + share link (format v1) ----
 let curTab = "radio";
 const _showTab = showTab;
@@ -1239,7 +1393,7 @@ function applyScenario(sc){
   for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V],["NN",NN],["SS",SS]])
     for(const k in (sc[name]||{})) setSlider(store, k, sc[name][k]);
   showTab(sc.tab || "radio");
-  scheduleRadio(); scheduleLigo(); schedulePulsar(); scheduleEor(); scheduleVlbi(); scheduleLine(); scheduleSolar();
+  scheduleRadio(); scheduleLigo(); schedulePulsar(); scheduleEor(); scheduleVlbi(); scheduleLine(); scheduleSolar(); scheduleFrb(); scheduleCmb(); schedulePta();
   return true;
 }
 function scenarioHash(sc){
@@ -1266,6 +1420,23 @@ document.getElementById("btn-tour").addEventListener("click", () => {
     tourIdx === TOUR.length-1 ? "🎓 Tour ✓ (restart)" : "🎓 Next: " + text.split(" ")[0];
   document.getElementById("btn-tour").title = text;
   alert(text);
+});
+
+document.getElementById("btn-report").addEventListener("click", () => {
+  const sc = collectScenario();
+  const lines = ["# Interferometer Lab report", "",
+    "Generated " + new Date().toISOString(), "",
+    "Active tab: " + curTab, "", "## Scenario (JSON)", "",
+    "```json", JSON.stringify(sc, null, 1), "```", "",
+    "Share link hash: #" + btoa(unescape(encodeURIComponent(
+      JSON.stringify(sc)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""),
+    "", "Append the hash to the lab URL to restore this exact state."];
+  const blob = new Blob([lines.join("\n")], {type:"text/markdown"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "interferometer-report.md";
+  a.click();
+  URL.revokeObjectURL(a.href);
 });
 document.getElementById("btn-share").addEventListener("click", async () => {
   const url = location.href.split("#")[0] + scenarioHash(collectScenario());

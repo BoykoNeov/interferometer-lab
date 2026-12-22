@@ -17,6 +17,9 @@ pub mod eor;
 pub mod vlbi;
 pub mod line;
 pub mod solar;
+pub mod frb;
+pub mod cmb;
+pub mod pta;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
@@ -2442,6 +2445,9 @@ pub fn validate() -> Vec<(String, f64, f64, bool)> {
         bp_cal.header[75] < 20.0);
     out.extend(line::validate_line());
     out.extend(solar::validate_solar());
+    out.extend(frb::validate_frb());
+    out.extend(cmb::validate_cmb());
+    out.extend(pta::validate_pta());
     out.extend(vlbi::validate_vlbi());
     out.extend(eor::validate_eor());
     out.extend(pulsar::validate_pulsar());

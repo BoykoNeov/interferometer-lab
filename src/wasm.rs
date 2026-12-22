@@ -185,3 +185,22 @@ pub extern "C" fn interf_solar(
         noise, seed: 42 };
     store(crate::solar::flat_solar(&crate::solar::simulate_solar(&inp)))
 }
+
+#[no_mangle]
+pub extern "C" fn interf_frb(dm: f64, width_ms: f64, scatter_ms: f64,
+    freq_ghz: f64, bw_mhz: f64, dedisperse: f64) -> *const f64 {
+    let inp = crate::frb::FrbInput { dm, width_ms, scatter_ms, freq_ghz,
+        bw_mhz, dedisperse, seed: 42 };
+    store(crate::frb::flat_frb(&crate::frb::simulate_frb(&inp)))
+}
+#[no_mangle]
+pub extern "C" fn interf_cmb(y: f64, te_kev: f64, omega_b: f64) -> *const f64 {
+    let inp = crate::cmb::CmbInput { y, te_kev, omega_b };
+    store(crate::cmb::flat_cmb(&crate::cmb::simulate_cmb(&inp)))
+}
+#[no_mangle]
+pub extern "C" fn interf_pta(n_pulsar: f64, a_gwb: f64, years: f64,
+    noise_ns: f64) -> *const f64 {
+    let inp = crate::pta::PtaInput { n_pulsar, a_gwb, years, noise_ns, seed: 42 };
+    store(crate::pta::flat_pta(&crate::pta::simulate_pta(&inp)))
+}

@@ -9,7 +9,7 @@ desktop and the browser.
 - **Windows**: double-click `interf-gui.exe` — opens the lab in your browser,
   fully offline. Close the console window to stop it.
 - **Web**: open `web/index.html` (single file, WASM core embedded).
-- **CLI**: `interf validate` (99 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
+- **CLI**: `interf validate` (109 anchors), `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
   `interf ligo [m1] [m2] [distance_Mpc]`.
 
 ## Build
@@ -62,6 +62,7 @@ Requires Rust (https://rustup.rs) once; no crates are downloaded.
 22. *Share link / Save / Load*: scenario JSON in URL hash or file.
 23. *Template bank*: bank size slider in matched-filter group.
 24. *Tour / burst / HI cube / solar Type II*: seven tabs total.
+25. *Report / FRB / CMB-SZE / PTA*: ten tabs total.
 4. LIGO tab: sweep laser power and watch shot noise vs radiation pressure
    trade off; compare O1 → design → Cosmic Explorer BNS range.
 
