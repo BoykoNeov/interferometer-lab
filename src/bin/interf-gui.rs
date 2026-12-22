@@ -197,6 +197,29 @@ fn handle(mut stream: std::net::TcpStream) {
             seed: 42 };
         ("application/json", flat_to_json(&interferometer::pta::flat_pta(
             &interferometer::pta::simulate_pta(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/maser?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::maser::MaserInput::default();
+        let inp = interferometer::maser::MaserInput {
+            tau: g("tau", d.tau), b_mg: g("b", d.b_mg), v_sys: g("vsys", d.v_sys) };
+        ("application/json", flat_to_json(&interferometer::maser::flat_maser(
+            &interferometer::maser::simulate_maser(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/shower?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::shower::ShowerInput::default();
+        let inp = interferometer::shower::ShowerInput {
+            log_e: g("loge", d.log_e), zenith_deg: g("zenith", d.zenith_deg),
+            xmax: g("xmax", d.xmax), b_angle_deg: g("bangle", d.b_angle_deg) };
+        ("application/json", flat_to_json(&interferometer::shower::flat_shower(
+            &interferometer::shower::simulate_shower(&inp))))
+    } else if let Some(q) = path.strip_prefix("/api/lisa?") {
+        let g = |k: &str, d: f64| query_param(q, k).unwrap_or(d);
+        let d = interferometer::lisa::LisaInput::default();
+        let inp = interferometer::lisa::LisaInput {
+            m1: g("m1", d.m1), m2: g("m2", d.m2), z: g("z", d.z),
+            years: g("years", d.years) };
+        ("application/json", flat_to_json(&interferometer::lisa::flat_lisa(
+            &interferometer::lisa::simulate_lisa(&inp))))
     } else if path == "/" || path.starts_with("/index") {
         ("text/html; charset=utf-8", UI.to_string())
     } else {

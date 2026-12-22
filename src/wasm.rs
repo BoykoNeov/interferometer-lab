@@ -204,3 +204,20 @@ pub extern "C" fn interf_pta(n_pulsar: f64, a_gwb: f64, years: f64,
     let inp = crate::pta::PtaInput { n_pulsar, a_gwb, years, noise_ns, seed: 42 };
     store(crate::pta::flat_pta(&crate::pta::simulate_pta(&inp)))
 }
+
+#[no_mangle]
+pub extern "C" fn interf_maser(tau: f64, b_mg: f64, v_sys: f64) -> *const f64 {
+    store(crate::maser::flat_maser(&crate::maser::simulate_maser(
+        &crate::maser::MaserInput { tau, b_mg, v_sys })))
+}
+#[no_mangle]
+pub extern "C" fn interf_shower(log_e: f64, zenith_deg: f64, xmax: f64,
+    b_angle_deg: f64) -> *const f64 {
+    store(crate::shower::flat_shower(&crate::shower::simulate_shower(
+        &crate::shower::ShowerInput { log_e, zenith_deg, xmax, b_angle_deg })))
+}
+#[no_mangle]
+pub extern "C" fn interf_lisa(m1: f64, m2: f64, z: f64, years: f64) -> *const f64 {
+    store(crate::lisa::flat_lisa(&crate::lisa::simulate_lisa(
+        &crate::lisa::LisaInput { m1, m2, z, years })))
+}

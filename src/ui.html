@@ -13,7 +13,8 @@
   header{padding:14px 18px 0;display:flex;flex-wrap:wrap;gap:12px;align-items:baseline}
   h1{font-size:20px;margin:0}
   .sub{color:var(--muted);font-size:13px}
-  .tabs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 18px 0}
+  .tabgrp{font-size:15px;padding:6px 2px;opacity:.8}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 18px 0}
   .tab{background:var(--panel);color:var(--muted);border:1px solid var(--border);
        border-radius:10px 10px 0 0;padding:9px 16px;cursor:pointer;font-size:14px}
   .tab.on{background:var(--panel2);color:var(--text);border-bottom-color:var(--panel2)}
@@ -66,15 +67,18 @@
 </header>
 <div class="tabs">
   <button class="tab on" id="tab-radio">Radio interferometer</button>
-  <button class="tab" id="tab-ligo">LIGO / laser interferometer</button>
+  <span class="tabgrp" title="Gravitational waves">🌊</span><button class="tab" id="tab-ligo">LIGO / laser interferometer</button>
   <button class="tab" id="tab-pulsar">Pulsar scintillation</button>
   <button class="tab" id="tab-eor">21 cm EoR</button>
   <button class="tab" id="tab-vlbi">VLBI fringe-fit</button>
   <button class="tab" id="tab-line">HI line cube</button>
   <button class="tab" id="tab-solar">Solar Type II</button>
-  <button class="tab" id="tab-frb">FRB</button>
+  <span class="tabgrp" title="Transients and sky">✨</span><button class="tab" id="tab-frb">FRB</button>
   <button class="tab" id="tab-cmb">CMB / SZE</button>
   <button class="tab" id="tab-pta">PTA</button>
+  <button class="tab" id="tab-maser">OH maser</button>
+  <button class="tab" id="tab-shower">Air shower</button>
+  <button class="tab" id="tab-lisa">LISA</button>
   <button class="tab" id="btn-report" title="Download Markdown report of current scenario">📄 Report</button>
   <button class="tab" id="btn-tour" title="Guided tour across all tabs">🎓 Tour</button>
   <span style="flex:1"></span>
@@ -304,6 +308,28 @@
     <div class="fig"><h3>Hellings–Downs correlation</h3><p>Nanohertz GW background correlates pulsar timing residuals with angular separation — the Hellings–Downs curve, positive at 0°/180°, negative near 90°. Detected by NANOGrav/EPTA/PPTA in 2023.</p>
     <canvas class="chart" id="cv-pta" width="900" height="520"></canvas></div>
     <div class="explain" id="texplain"></div></div>
+</div></section>
+
+<section id="sec-maser" style="display:none"><div class="layout">
+  <div class="panel"><h2>Controls</h2><div id="msliders"></div></div>
+  <div><div class="stats" id="mstats"></div>
+    <div class="fig"><h3>OH 18 cm maser lines</h3><p>Four OH ground-state lines (1612/1665/1667/1720 MHz, LTE 1:5:9:1) amplified e^τ; Zeeman σ-components split by B field — masers measure milligauss fields in star-forming regions.</p>
+    <canvas class="chart" id="cv-maser" width="900" height="520"></canvas></div>
+    <div class="explain" id="mexplain"></div></div>
+</div></section>
+<section id="sec-shower" style="display:none"><div class="layout">
+  <div class="panel"><h2>Controls</h2><div id="hsliders"></div></div>
+  <div><div class="stats" id="hstats"></div>
+    <div class="fig"><h3>Air-shower radio footprint</h3><p>Geomagnetic + Askaryan radio emission: Cherenkov ring footprint, amplitude ∝ energy (coherent), asymmetry from geo/Askaryan interference. LOFAR/GRAND technique.</p>
+    <canvas class="chart" id="cv-shower" width="900" height="520"></canvas></div>
+    <div class="explain" id="hexplain"></div></div>
+</div></section>
+<section id="sec-lisa" style="display:none"><div class="layout">
+  <div class="panel"><h2>Controls</h2><div id="lisliders"></div></div>
+  <div><div class="stats" id="listats"></div>
+    <div class="fig"><h3>LISA sensitivity</h3><p>Millihertz GW: galactic binary confusion foreground below ~3 mHz, massive BH mergers at SNR hundreds. Completes PTA (nHz) → LISA (mHz) → LIGO (100 Hz).</p>
+    <canvas class="chart" id="cv-lisa" width="900" height="520"></canvas></div>
+    <div class="explain" id="liexplain"></div></div>
 </div></section>
 </main>
 
@@ -1335,8 +1361,103 @@ async function runPta(){
     `<b>SNR ${fmt(h[3],1)}σ</b> with ${fmt(TT.tn,0)} pulsars over ${fmt(TT.tyears,0)} yr. `+
     `The dip near 90° is the smoking gun — clock errors give flat correlation, ephemeris errors a dipole; only GWs give Hellings–Downs.`;
 }
+
+/* ---------- Maser / Shower / LISA ---------- */
+const MM = {};
+makeSliders(document.getElementById("msliders"), [
+  {group:"Maser", open:true, help:"Gain and magnetic field."},
+  {key:"mtau", help:"Maser optical depth (negative).", label:"τ gain", min:0, max:20, step:0.5, val:12, fmt:v=>fmt(v,1)},
+  {key:"mb", help:"Line-of-sight B field.", label:"B field", min:0, max:20, step:0.5, val:3, fmt:v=>fmt(v,1)+" mG"},
+], MM, () => scheduleMaser());
+let mTimer=null, mToken=0;
+function scheduleMaser(){ clearTimeout(mTimer); mTimer=setTimeout(runMaser,90); }
+async function runMaser(){
+  const token=++mToken, a=[MM.mtau,MM.mb,0];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_maser",a);
+  else flat=await apiFlat("/api/maser",{tau:a[0],b:a[1],vsys:a[2]});
+  if(token!==mToken) return;
+  const h=flat.slice(0,32), n=h[3]|0, spec=flat.slice(32,32+2*n);
+  statCardsById("mstats",[["Gain e^τ",fmt(h[0],0),"×"],["Zeeman split",fmt(h[2],3),"kHz"],["Split",fmt(h[1],3),"km/s"]]);
+  const cv=document.getElementById("cv-maser"),ctx=cv.getContext("2d");
+  ctx.fillStyle="#0b1020";ctx.fillRect(0,0,cv.width,cv.height);
+  let mx=0; for(let i=0;i<n;i++) mx=Math.max(mx,Math.log10(spec[2*i+1]+1));
+  ctx.strokeStyle="#ffb35c";ctx.lineWidth=2;ctx.beginPath();
+  for(let i=0;i<n;i++){
+    const x=40+(cv.width-80)*i/(n-1);
+    const y=cv.height-40-(cv.height-100)*Math.log10(spec[2*i+1]+1)/mx;
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  }
+  ctx.stroke();ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+  ctx.fillText("log intensity vs velocity rel. 1667 MHz (km/s)",40,20);
+  document.getElementById("mexplain").innerHTML=
+    `<b>Gain ${fmt(h[0],0)}×</b> at τ=${fmt(MM.mtau,1)} — each +1 in τ multiplies by e. `+
+    `Zeeman split ${fmt(h[2],3)} kHz at B=${fmt(MM.mb,1)} mG measures the field directly.`;
+}
+const HH = {};
+makeSliders(document.getElementById("hsliders"), [
+  {group:"Shower", open:true, help:"Energy, geometry, Xmax."},
+  {key:"hloge", help:"Primary energy.", label:"log10 E/eV", min:16, max:20, step:0.1, val:17.5, fmt:v=>fmt(v,1)},
+  {key:"hzen", help:"Zenith angle.", label:"Zenith", min:0, max:80, step:1, val:30, fmt:v=>fmt(v,0)+"°"},
+  {key:"hxmax", help:"Depth of shower maximum.", label:"Xmax", min:500, max:900, step:10, val:700, fmt:v=>fmt(v,0)+" g/cm²"},
+  {key:"hbangle", help:"Angle to geomagnetic field.", label:"B angle", min:0, max:90, step:1, val:60, fmt:v=>fmt(v,0)+"°"},
+], HH, () => scheduleShower());
+let hTimer=null, hToken=0;
+function scheduleShower(){ clearTimeout(hTimer); hTimer=setTimeout(runShower,90); }
+async function runShower(){
+  const token=++hToken, a=[HH.hloge,HH.hzen,HH.hxmax,HH.hbangle];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_shower",a);
+  else flat=await apiFlat("/api/shower",{loge:a[0],zenith:a[1],xmax:a[2],bangle:a[3]});
+  if(token!==hToken) return;
+  const h=flat.slice(0,32), N=h[4]|0, map=flat.slice(32,32+N*N);
+  statCardsById("hstats",[["Ring radius",fmt(h[0],0),"m"],["Dist to Xmax",fmt(h[1],1),"km"],["Peak amp",fmt(h[2],2),""],["sin(B angle)",fmt(h[3],2),""]]);
+  const cv=document.getElementById("cv-shower"),ctx=cv.getContext("2d");
+  const cw=cv.width/N, chh=cv.height/N, mx=Math.max(...map);
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const v=Math.min(map[y*N+x]/mx,1);
+    ctx.fillStyle=`rgb(${20+v*235|0},${30+v*v*190|0},${90*(1-v)+30|0})`;
+    ctx.fillRect(x*cw,y*chh,cw+1,chh+1);
+  }
+  ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+  ctx.fillText("footprint "+fmt(h[5],0)+" m across",10,20);
+  document.getElementById("hexplain").innerHTML=
+    `<b>Cherenkov ring ${fmt(h[0],0)} m</b>, Xmax ${fmt(h[1],1)} km away. Amplitude scales linearly with energy (coherent emission) — radio gives a calorimetric energy estimator; ring radius/slope gives Xmax and composition.`;
+}
+const LI = {};
+makeSliders(document.getElementById("lisliders"), [
+  {group:"Massive BH merger", open:true, help:"Masses and redshift."},
+  {key:"lim1", help:"log10 m1 solar masses.", label:"log10 m1", min:3, max:7, step:0.1, val:5, fmt:v=>fmt(v,1)},
+  {key:"lim2", help:"log10 m2.", label:"log10 m2", min:3, max:7, step:0.1, val:5, fmt:v=>fmt(v,1)},
+  {key:"liz", help:"Redshift.", label:"z", min:0.1, max:10, step:0.1, val:3, fmt:v=>fmt(v,1)},
+], LI, () => scheduleLisa());
+let liTimer=null, liToken=0;
+function scheduleLisa(){ clearTimeout(liTimer); liTimer=setTimeout(runLisa,90); }
+async function runLisa(){
+  const token=++liToken, a=[Math.pow(10,LI.lim1),Math.pow(10,LI.lim2),LI.liz,4];
+  let flat;
+  if(wasm) flat=wasmFlat("interf_lisa",a);
+  else flat=await apiFlat("/api/lisa",{m1:a[0],m2:a[1],z:a[2],years:a[3]});
+  if(token!==liToken) return;
+  const h=flat.slice(0,32), n=h[5]|0, curve=flat.slice(32,32+2*n);
+  statCardsById("listats",[["Best freq",fmt(h[0]*1000,1),"mHz"],["Merger SNR",fmt(h[2],0),"σ"],["f_ISCO",fmt(h[3]*1000,1),"mHz"],["d_L",fmt(h[4],1),"Gpc"]]);
+  const cv=document.getElementById("cv-lisa"),ctx=cv.getContext("2d");
+  ctx.fillStyle="#0b1020";ctx.fillRect(0,0,cv.width,cv.height);
+  let mn=1e30,mx=-1e30;
+  for(let i=0;i<n;i++){const v=Math.log10(curve[2*i+1]);mn=Math.min(mn,v);mx=Math.max(mx,v);}
+  ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2;ctx.beginPath();
+  for(let i=0;i<n;i++){
+    const x=40+(cv.width-80)*i/(n-1);
+    const y=40+(cv.height-100)*(Math.log10(curve[2*i+1])-mn)/(mx-mn);
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  }
+  ctx.stroke();ctx.fillStyle="#fff";ctx.font="14px sans-serif";
+  ctx.fillText("strain ASD vs freq 10 µHz – 0.1 Hz (confusion wall left)",40,20);
+  document.getElementById("liexplain").innerHTML=
+    `<b>SNR ${fmt(h[2],0)}σ</b> for ${fmt(Math.pow(10,LI.lim1),0)}+${fmt(Math.pow(10,LI.lim2),0)} M☉ at z=${fmt(LI.liz,1)} — LISA hears massive mergers across the universe. Galactic binaries form the confusion wall below ~3 mHz.`;
+}
 /* ---------- tabs / boot ---------- */
-const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor"), tabV = document.getElementById("tab-vlbi"), tabN = document.getElementById("tab-line"), tabS = document.getElementById("tab-solar"), tabF = document.getElementById("tab-frb"), tabC = document.getElementById("tab-cmb"), tabT = document.getElementById("tab-pta");
+const tabR = document.getElementById("tab-radio"), tabL = document.getElementById("tab-ligo"), tabP = document.getElementById("tab-pulsar"), tabE = document.getElementById("tab-eor"), tabV = document.getElementById("tab-vlbi"), tabN = document.getElementById("tab-line"), tabS = document.getElementById("tab-solar"), tabF = document.getElementById("tab-frb"), tabC = document.getElementById("tab-cmb"), tabT = document.getElementById("tab-pta"), tabM = document.getElementById("tab-maser"), tabH = document.getElementById("tab-shower"), tabLI = document.getElementById("tab-lisa");
 function showTab(which){
   tabR.classList.toggle("on", which==="radio");
   tabL.classList.toggle("on", which==="ligo");
@@ -1346,6 +1467,9 @@ function showTab(which){
   tabN.classList.toggle("on", which==="line");
   tabS.classList.toggle("on", which==="solar");
   tabT.classList.toggle("on", which==="pta");
+  tabLI.classList.toggle("on", which==="lisa");
+  tabH.classList.toggle("on", which==="shower");
+  tabM.classList.toggle("on", which==="maser");
   tabC.classList.toggle("on", which==="cmb");
   tabF.classList.toggle("on", which==="frb");
   document.getElementById("sec-radio").style.display = which==="radio"?"":"none";
@@ -1356,6 +1480,9 @@ function showTab(which){
   document.getElementById("sec-line").style.display = which==="line"?"":"none";
   document.getElementById("sec-solar").style.display = which==="solar"?"":"none";
   document.getElementById("sec-pta").style.display = which==="pta"?"":"none";
+  document.getElementById("sec-lisa").style.display = which==="lisa"?"":"none";
+  document.getElementById("sec-shower").style.display = which==="shower"?"":"none";
+  document.getElementById("sec-maser").style.display = which==="maser"?"":"none";
   document.getElementById("sec-cmb").style.display = which==="cmb"?"":"none";
   document.getElementById("sec-frb").style.display = which==="frb"?"":"none";
 }
@@ -1369,6 +1496,9 @@ tabS.addEventListener("click", () => { showTab("solar"); scheduleSolar(); });
 tabF.addEventListener("click", () => { showTab("frb"); scheduleFrb(); });
 tabC.addEventListener("click", () => { showTab("cmb"); scheduleCmb(); });
 tabT.addEventListener("click", () => { showTab("pta"); schedulePta(); });
+tabM.addEventListener("click", () => { showTab("maser"); scheduleMaser(); });
+tabH.addEventListener("click", () => { showTab("shower"); scheduleShower(); });
+tabLI.addEventListener("click", () => { showTab("lisa"); scheduleLisa(); });
 // ---- Scenario save/load + share link (format v1) ----
 let curTab = "radio";
 const _showTab = showTab;
@@ -1392,7 +1522,7 @@ function applyScenario(sc){
   for(const [name,store] of [["R",R],["L",L],["P",P],["E",E],["V",V],["NN",NN],["SS",SS]])
     for(const k in (sc[name]||{})) setSlider(store, k, sc[name][k]);
   showTab(sc.tab || "radio");
-  scheduleRadio(); scheduleLigo(); schedulePulsar(); scheduleEor(); scheduleVlbi(); scheduleLine(); scheduleSolar(); scheduleFrb(); scheduleCmb(); schedulePta();
+  scheduleRadio(); scheduleLigo(); schedulePulsar(); scheduleEor(); scheduleVlbi(); scheduleLine(); scheduleSolar(); scheduleFrb(); scheduleCmb(); schedulePta(); scheduleMaser(); scheduleShower(); scheduleLisa();
   return true;
 }
 function scenarioHash(sc){

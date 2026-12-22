@@ -98,3 +98,4 @@
 - **D30** Bank is 1-D in Mc only (no eta/spin); spacing lesson is the point.
 - **D31** Burst chi2 is energy-ratio proxy, not full TF chi2. HI disk flat curve + exponential density. Solar density Newkirk-like.
 - **D32** FRB/CMB/PTA analytic cores; PTA SNR illustrative scaling, HD curve exact.
+- **D33** Maser/shower/LISA analytic cores; LISA ASD Robson-like + confusion approx.

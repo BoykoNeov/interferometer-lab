@@ -20,6 +20,9 @@ pub mod solar;
 pub mod frb;
 pub mod cmb;
 pub mod pta;
+pub mod maser;
+pub mod shower;
+pub mod lisa;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
@@ -2448,6 +2451,9 @@ pub fn validate() -> Vec<(String, f64, f64, bool)> {
     out.extend(frb::validate_frb());
     out.extend(cmb::validate_cmb());
     out.extend(pta::validate_pta());
+    out.extend(maser::validate_maser());
+    out.extend(shower::validate_shower());
+    out.extend(lisa::validate_lisa());
     out.extend(vlbi::validate_vlbi());
     out.extend(eor::validate_eor());
     out.extend(pulsar::validate_pulsar());
