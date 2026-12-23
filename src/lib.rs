@@ -344,78 +344,107 @@ fn uvw(be: f64, bn: f64, ha: f64, dec: f64, lat: f64) -> (f64, f64, f64) {
     (u, v, w)
 }
 
-/// In-place iterative radix-2 FFT on interleaved complex data.
-/// inverse=true uses the +i exponent (imaging direction), unnormalized.
-fn fft1d(data: &mut [f64], inverse: bool) {
-    let n = data.len() / 2;
-    // Bit reversal.
-    let mut j = 0usize;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
+/// Twiddle table for the length-M FFT: exp(-2 pi i k / M), k < M/2.
+fn twiddles() -> Vec<(f64, f64)> {
+    (0..M / 2)
+        .map(|k| {
+            let a = -2.0 * PI * k as f64 / M as f64;
+            (a.cos(), a.sin())
+        })
+        .collect()
+}
+
+/// Bit-reversal permutation of 0..M.
+fn bitrev(i: usize) -> usize {
+    i.reverse_bits() >> (usize::BITS - M.trailing_zeros())
+}
+
+/// 2-D FFT in place on interleaved complex M x M data (no shift,
+/// unnormalized). inverse = true uses the +i exponent (imaging direction).
+/// The column pass runs butterflies on whole rows, so it stays
+/// cache-friendly and vectorizes.
+fn fft2(data: &mut [f64], inverse: bool) {
+    let tw = twiddles();
+    let sign = if inverse { -1.0 } else { 1.0 };
+    // Rows.
+    for row in data.chunks_exact_mut(2 * M) {
+        for i in 0..M {
+            let j = bitrev(i);
+            if i < j {
+                row.swap(2 * i, 2 * j);
+                row.swap(2 * i + 1, 2 * j + 1);
+            }
         }
-        j ^= bit;
-        if i < j {
-            data.swap(2 * i, 2 * j);
-            data.swap(2 * i + 1, 2 * j + 1);
+        let mut len = 2;
+        while len <= M {
+            let stride = M / len;
+            for block in row.chunks_exact_mut(2 * len) {
+                let (lo, hi) = block.split_at_mut(len);
+                for (k, (a, b)) in lo.chunks_exact_mut(2).zip(hi.chunks_exact_mut(2)).enumerate() {
+                    let (wr, wi) = (tw[k * stride].0, sign * tw[k * stride].1);
+                    let tr = b[0] * wr - b[1] * wi;
+                    let ti = b[0] * wi + b[1] * wr;
+                    b[0] = a[0] - tr;
+                    b[1] = a[1] - ti;
+                    a[0] += tr;
+                    a[1] += ti;
+                }
+            }
+            len <<= 1;
         }
     }
-    let sign = if inverse { 1.0 } else { -1.0 };
+    // Columns: the same butterflies, one whole row at a time.
+    let w = 2 * M;
+    for i in 0..M {
+        let j = bitrev(i);
+        if i < j {
+            let (lo, hi) = data.split_at_mut(j * w);
+            lo[i * w..(i + 1) * w].swap_with_slice(&mut hi[..w]);
+        }
+    }
     let mut len = 2;
-    while len <= n {
-        let ang = sign * 2.0 * PI / len as f64;
-        let (wr, wi) = (ang.cos(), ang.sin());
-        for i in (0..n).step_by(len) {
-            let (mut cwr, mut cwi) = (1.0, 0.0);
-            for k in 0..len / 2 {
-                let a = i + k;
-                let b = i + k + len / 2;
-                let (br, bi) = (data[2 * b], data[2 * b + 1]);
-                let tr = br * cwr - bi * cwi;
-                let ti = br * cwi + bi * cwr;
-                data[2 * b] = data[2 * a] - tr;
-                data[2 * b + 1] = data[2 * a + 1] - ti;
-                data[2 * a] += tr;
-                data[2 * a + 1] += ti;
-                let nwr = cwr * wr - cwi * wi;
-                cwi = cwr * wi + cwi * wr;
-                cwr = nwr;
+    while len <= M {
+        let stride = M / len;
+        for block in data.chunks_exact_mut(w * len) {
+            let (lo, hi) = block.split_at_mut(w * len / 2);
+            for (k, (ra, rb)) in lo.chunks_exact_mut(w).zip(hi.chunks_exact_mut(w)).enumerate() {
+                let (wr, wi) = (tw[k * stride].0, sign * tw[k * stride].1);
+                for (a, b) in ra.chunks_exact_mut(2).zip(rb.chunks_exact_mut(2)) {
+                    let tr = b[0] * wr - b[1] * wi;
+                    let ti = b[0] * wi + b[1] * wr;
+                    b[0] = a[0] - tr;
+                    b[1] = a[1] - ti;
+                    a[0] += tr;
+                    a[1] += ti;
+                }
             }
         }
         len <<= 1;
     }
 }
 
-/// 2-D inverse FFT of an M x M complex grid -> real image, fft-shifted so the
-/// phase centre is at (M/2, M/2). Row index = y (m), column = x (l).
-fn ifft2_image(grid: &[f64]) -> Vec<f64> {
-    let mut data = grid.to_vec();
+/// Inverse FFT of two Hermitian M x M grids in one transform. Both images
+/// are real, so FFT(a + i b) carries one in the real part and the other in
+/// the imaginary part. Images are fft-shifted (phase centre at M/2, M/2);
+/// row index = y (m), column = x (l).
+fn ifft2_images(ga: &[f64], gb: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let mut data: Vec<f64> = ga
+        .chunks_exact(2)
+        .zip(gb.chunks_exact(2))
+        .flat_map(|(a, b)| [a[0] - b[1], a[1] + b[0]])
+        .collect();
+    fft2(&mut data, true);
+    let (mut ia, mut ib) = (vec![0.0; M * M], vec![0.0; M * M]);
     for r in 0..M {
-        fft1d(&mut data[r * 2 * M..(r + 1) * 2 * M], true);
-    }
-    let mut col = vec![0.0; 2 * M];
-    for c in 0..M {
-        for r in 0..M {
-            col[2 * r] = data[r * 2 * M + 2 * c];
-            col[2 * r + 1] = data[r * 2 * M + 2 * c + 1];
-        }
-        fft1d(&mut col, true);
-        for r in 0..M {
-            data[r * 2 * M + 2 * c] = col[2 * r];
-            data[r * 2 * M + 2 * c + 1] = col[2 * r + 1];
-        }
-    }
-    let mut img = vec![0.0; M * M];
-    for r in 0..M {
+        let sr = (r + M / 2) % M;
         for c in 0..M {
-            let sr = (r + M / 2) % M;
             let sc = (c + M / 2) % M;
-            img[sr * M + sc] = data[r * 2 * M + 2 * c];
+            let i = 2 * (r * M + c);
+            ia[sr * M + sc] = data[i];
+            ib[sr * M + sc] = data[i + 1];
         }
     }
-    img
+    (ia, ib)
 }
 
 /// Crop the centre N x N of an M x M image for display.
@@ -430,7 +459,8 @@ fn crop(img: &[f64]) -> Vec<f64> {
 
 pub struct RadioResult {
     pub header: [f64; 80],
-    pub uv: Vec<(f64, f64)>,
+    /// (u, v, t): uv in Bmax units, t = 0..1 position along the track.
+    pub uv: Vec<(f64, f64, f64)>,
     pub antennas: Vec<(f64, f64)>,
     pub truth: Vec<f64>,
     pub beam: Vec<f64>,
@@ -446,9 +476,9 @@ pub struct RadioResult {
     pub faraday: Vec<f64>, // |F(phi)|, 128 bins over -1000..1000 rad/m^2
 }
 
-
 /// One visibility with its baseline/time identity and the noiseless true
 /// value (for closure quantities, which must be compared against truth).
+/// Stored pointing/step/pair/channel-major: see `VisDims::index`.
 #[derive(Clone)]
 struct Vis {
     u: f64,
@@ -460,11 +490,44 @@ struct Vis {
     i: usize,
     j: usize,
     step: usize,
-    pt: usize, // mosaic pointing index
     x: f64, // fractional frequency offset (nu - f0)/f0
     w: f64, // w coordinate in Bmax units (channel-scaled)
     chan: usize,
     flagged: bool,
+}
+
+/// Shape of the visibility set.
+#[derive(Clone, Copy)]
+struct VisDims {
+    na: usize,
+    npt: usize,
+    steps: usize,
+    nchan: usize,
+}
+impl VisDims {
+    fn nbase(&self) -> usize {
+        self.na * (self.na - 1) / 2
+    }
+    /// Visibilities of one (pointing, step) block.
+    fn block(&self) -> usize {
+        self.nbase() * self.nchan
+    }
+    fn index(&self, pt: usize, step: usize, i: usize, j: usize, chan: usize) -> usize {
+        // i < j, pairs ordered (0,1), (0,2), ... (1,2), ...
+        let pair = i * (2 * self.na - i - 1) / 2 + (j - i - 1);
+        ((pt * self.steps + step) * self.nbase() + pair) * self.nchan + chan
+    }
+}
+
+/// CLEAN component. flux and flux1 are the Taylor coefficients
+/// I(nu) = flux + flux1 x, x = (nu - f0)/f0; alpha = flux1/flux.
+#[derive(Clone, Copy)]
+struct CleanComp {
+    bx: usize,
+    by: usize,
+    flux: f64,
+    flux1: f64,
+    sigma: f64, // pixels
 }
 
 struct Imaging {
@@ -473,8 +536,7 @@ struct Imaging {
     clean: Vec<f64>,
     residual: Vec<f64>,
     alpha_img: Vec<f64>,
-    /// (bx, by, flux_Jy, sigma_pix, alpha)
-    components: Vec<(usize, usize, f64, f64, f64)>,
+    components: Vec<CleanComp>,
     dirty_peak: f64,
     iter_done: usize,
     recovered: f64,
@@ -483,40 +545,20 @@ struct Imaging {
     sidelobe: f64,
     wsum: f64,
     occupied: f64,
+    sigma_img: f64, // thermal noise for the weighting actually used
 }
 
 fn stamp_gauss(img: &mut [f64], cx: f64, cy: f64, peak: f64, sx: f64, sy: f64) {
-    let rad_x = (3.5 * sx).ceil() as i32;
-    let rad_y = (3.5 * sy).ceil() as i32;
-    for dy in -rad_y..=rad_y {
-        for dx in -rad_x..=rad_x {
-            let c = cx.round() as i32 + dx;
-            let r = cy.round() as i32 + dy;
-            if c < 0 || c >= M as i32 || r < 0 || r >= M as i32 {
-                continue;
-            }
-            let d2 = (dx * dx) as f64 / (sx * sx) + (dy * dy) as f64 / (sy * sy);
-            img[r as usize * M + c as usize] += peak * (-d2 / 2.0).exp();
-        }
-    }
-}
-
-
-/// 2-D FFT in place on interleaved complex M x M data (no shift).
-fn fft2(data: &mut [f64], inverse: bool) {
-    for r in 0..M {
-        fft1d(&mut data[r * 2 * M..(r + 1) * 2 * M], inverse);
-    }
-    let mut col = vec![0.0; 2 * M];
-    for c in 0..M {
-        for r in 0..M {
-            col[2 * r] = data[r * 2 * M + 2 * c];
-            col[2 * r + 1] = data[r * 2 * M + 2 * c + 1];
-        }
-        fft1d(&mut col, inverse);
-        for r in 0..M {
-            data[r * 2 * M + 2 * c] = col[2 * r];
-            data[r * 2 * M + 2 * c + 1] = col[2 * r + 1];
+    let lim = |c: f64, s: f64| {
+        ((c - 4.0 * s).floor().max(0.0) as usize, ((c + 4.0 * s).ceil().max(-1.0) + 1.0).min(M as f64) as usize)
+    };
+    let (c0, c1) = lim(cx, sx);
+    let (r0, r1) = lim(cy, sy);
+    for r in r0..r1 {
+        let ey = ((r as f64 - cy) / sy).powi(2);
+        for c in c0..c1 {
+            let d2 = ((c as f64 - cx) / sx).powi(2) + ey;
+            img[r * M + c] += peak * (-d2 / 2.0).exp();
         }
     }
 }
@@ -528,47 +570,25 @@ fn convolve_gauss(img: &[f64], sigma: f64) -> Vec<f64> {
     if sigma < 0.3 {
         return img.to_vec();
     }
-    let mut a = vec![0.0f64; 2 * M * M];
-    let mut k = vec![0.0f64; 2 * M * M];
+    // The transfer function is real and separable, so no kernel FFT; and a
+    // circular convolution does not care where the image centre sits.
+    let k1: Vec<f64> = (0..M)
+        .map(|k| (-2.0 * (PI * sigma * k.min(M - k) as f64 / M as f64).powi(2)).exp())
+        .collect();
+    let mut a: Vec<f64> = img.iter().flat_map(|&x| [x, 0.0]).collect();
+    fft2(&mut a, false);
+    let norm = 1.0 / (M * M) as f64;
     for r in 0..M {
         for c in 0..M {
-            let sr = (r + M / 2) % M;
-            let sc = (c + M / 2) % M;
-            a[2 * (r * M + c)] = img[sr * M + sc];
-            let dy = r.min(M - r) as f64;
-            let dx = c.min(M - c) as f64;
-            k[2 * (r * M + c)] = (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp()
-                / (2.0 * PI * sigma * sigma);
+            let k = k1[r] * k1[c] * norm;
+            a[2 * (r * M + c)] *= k;
+            a[2 * (r * M + c) + 1] *= k;
         }
-    }
-    fft2(&mut a, false);
-    fft2(&mut k, false);
-    for n in 0..M * M {
-        let (ar, ai) = (a[2 * n], a[2 * n + 1]);
-        let (kr, ki) = (k[2 * n], k[2 * n + 1]);
-        a[2 * n] = ar * kr - ai * ki;
-        a[2 * n + 1] = ar * ki + ai * kr;
     }
     fft2(&mut a, true);
-    let norm = 1.0 / (M * M) as f64;
-    let mut out = vec![0.0f64; M * M];
-    for r in 0..M {
-        for c in 0..M {
-            let sr = (r + M / 2) % M;
-            let sc = (c + M / 2) % M;
-            out[sr * M + sc] = a[2 * (r * M + c)] * norm;
-        }
-    }
-    out
+    a.chunks_exact(2).map(|z| z[0]).collect()
 }
 
-/// Grid + FFT + CLEAN + restore, with two-term Taylor multi-frequency
-/// synthesis (I(nu) = I0 + I1 x, x = (nu-f0)/f0, alpha = I1/I0) and
-/// optional multi-scale components. Dirty images D0/D1 and PSFs
-/// PSF_m = FT{x^m sampling} give the MT-MFS minor cycle:
-///   res0 -= amp (T0 + alpha T1),  res1 -= amp (T1 + alpha T2)
-/// where T_m are scale-convolved PSFs. With one channel x=0 and this
-/// reduces exactly to Högbom / multi-scale CLEAN of I0.
 /// w-term phase factor q(r) = (sqrt(1-(theta_b r)^2)-1)/theta_b, in beam
 /// units: visibility phase cycles = u x + v y + w q(r). theta_b is the
 /// synthesized beam in radians; q -> -theta_b r^2/2 for small fields.
@@ -598,36 +618,49 @@ pub struct AProj {
     // When present, templates use these instead of the true screen.
     iono_est: Option<Vec<Vec<Vec<f64>>>>,
     iono_est_steps: usize,
+    // How components relate to the PB across the band. true: components are
+    // apparent flux at f0 and the chromatic PB lives in the A factor
+    // (A-projection imaging). false: the image was made without A
+    // correction, so its alpha already contains the PB slope.
+    wideband: bool,
 }
 impl AProj {
-    fn voltage(&self, ant: usize, step: usize, pt: usize, x: f64, y: f64, fac: f64) -> f64 {
-        let (ox, oy) = self.offsets[ant];
-        let q = self.q_ang[step.min(self.q_ang.len() - 1)];
-        let (cq, sq) = (q.cos(), q.sin());
-        let (rx, ry) = (ox * cq - oy * sq, ox * sq + oy * cq);
+    /// Voltage response of every antenna toward (x, y) at frequency factor
+    /// fac = nu/f0. The primary beam narrows as 1/nu.
+    fn voltages(&self, step: usize, pt: usize, x: f64, y: f64, fac: f64, out: &mut [f64]) {
+        let (sq, cq) = self.q_ang[step.min(self.q_ang.len() - 1)].sin_cos();
         let (cx, cy) = self.centers[pt.min(self.centers.len() - 1)];
-        let d2 = (x - cx - rx).powi(2) + (y - cy - ry).powi(2);
-        (-2.0 * (2.0f64).ln() * d2 / (self.pb * fac).powi(2)).exp()
+        let k = -2.0 * (2.0f64).ln() * (fac / self.pb).powi(2);
+        let one = |(ox, oy): (f64, f64)| {
+            let (rx, ry) = (ox * cq - oy * sq, ox * sq + oy * cq);
+            (k * ((x - cx - rx).powi(2) + (y - cy - ry).powi(2))).exp()
+        };
+        if self.offsets.iter().all(|o| *o == (0.0, 0.0)) {
+            out.fill(one((0.0, 0.0)));
+        } else {
+            for (v, o) in out.iter_mut().zip(&self.offsets) {
+                *v = one(*o);
+            }
+        }
     }
     /// Mosaic sensitivity S(r) = sqrt(sum_p PB_p(r)^2): the apparent-flux
     /// attenuation of the joint mosaic (linear-mosaic normalisation).
     /// Single pointing reduces to the mean power pattern.
     fn sensitivity(&self, x: f64, y: f64, fac: f64) -> f64 {
-        self.centers.iter().map(|&(cx, cy)| {
-            let d2 = (x - cx).powi(2) + (y - cy).powi(2);
-            (-8.0 * (2.0f64).ln() * d2 / (self.pb * fac).powi(2)).exp()
-        }).sum::<f64>().sqrt().max(1e-9)
+        let k = -8.0 * (2.0f64).ln() * (fac / self.pb).powi(2);
+        self.centers.iter()
+            .map(|&(cx, cy)| (k * ((x - cx).powi(2) + (y - cy).powi(2))).exp())
+            .sum::<f64>().sqrt().max(1e-9)
     }
-    /// Ionospheric phase (rad) for one antenna toward direction (x,y)
-    /// beams at channel factor fac: pierce point = antenna position
-    /// plus direction offset through the screen, frozen-flow drift
-    /// with time step. Normalised screen has unit variance.
-    fn iono_phase(&self, ant: usize, step: usize, x: f64, y: f64, fac: f64) -> f64 {
+    /// Ionospheric phase (rad) at f0 for one antenna toward direction (x,y)
+    /// beams: pierce point = antenna position plus direction offset through
+    /// the screen, frozen-flow drift with time step. Scales as 1/nu.
+    fn iono_phase(&self, ant: usize, step: usize, x: f64, y: f64) -> f64 {
         if let Some(est) = &self.iono_est {
             let f = facet_index(x, y);
             let nb = est[f].len().max(1);
             let block = (step * nb / self.iono_est_steps.max(1)).min(nb - 1);
-            return est[f][block][ant.min(est[f][block].len() - 1)] / fac;
+            return est[f][block][ant.min(est[f][block].len() - 1)];
         }
         if self.iono_rms <= 0.0 { return 0.0; }
         let (ax, ay) = self.ant_pos[ant.min(self.ant_pos.len() - 1)];
@@ -636,76 +669,204 @@ impl AProj {
         let screen: f64 = self.iono_modes.iter()
             .map(|&(kx, ky, amp, ph)| amp * (2.0 * PI * (kx * rx + ky * ry) + ph).cos())
             .sum();
-        self.iono_rms / fac * screen
-    }
-    /// A_i A_j / S(r): template factor per unit apparent flux.
-    fn factor(&self, i: usize, j: usize, step: usize, pt: usize,
-              x: f64, y: f64, fac: f64) -> f64 {
-        self.voltage(i, step, pt, x, y, fac)
-            * self.voltage(j, step, pt, x, y, fac)
-            / self.sensitivity(x, y, fac)
+        self.iono_rms * screen
     }
 }
 
-fn image_and_clean(vis: &[Vis], inp: &RadioInput, dl: f64, sigma_img: f64, theta_b: f64, aproj: Option<&AProj>) -> Imaging {
-    let du = 1.0 / (M as f64 * dl);
-    let mut density = vec![0.0f64; M * M];
-    let cell = |u: f64| -> i32 { (u / du).round() as i32 };
-    for v in vis {
-        if v.flagged { continue; }
-        for sgn in [1.0, -1.0] {
-            let iu = cell(sgn * v.u).rem_euclid(M as i32) as usize;
-            let iv = cell(sgn * v.v).rem_euclid(M as i32) as usize;
-            density[iv * M + iu] += 1.0;
+/// One term of a predicted visibility set.
+#[derive(Clone, Copy)]
+struct ModelComp {
+    pos: (f64, f64), // fringe-phase position, beams
+    dir: (f64, f64), // direction for PB / screen lookups, beams
+    q: f64,          // w-term factor
+    flux: f64,
+    flux1: f64,
+    sigma: f64, // beams
+    group: usize,
+}
+
+/// Predict visibilities of `comps` for every entry of `vis`, summed per
+/// group: out[n * ngroups + group]. Phases are differences of per-antenna
+/// phases, so sin/cos is evaluated once per antenna, component and channel
+/// instead of once per baseline.
+fn predict(vis: &[Vis], dims: VisDims, comps: &[ModelComp], ngroups: usize,
+           ap: &AProj, with_iono: bool) -> Vec<(f64, f64)> {
+    let nc = comps.len();
+    let mut out = vec![(0.0, 0.0); vis.len() * ngroups];
+    if nc == 0 { return out; }
+    let mut comps = comps.to_vec();
+    comps.sort_by_key(|c| c.group);
+    let mut ranges = vec![(0usize, 0usize); ngroups];
+    for (k, c) in comps.iter().enumerate() {
+        if ranges[c.group].1 == 0 { ranges[c.group].0 = k; }
+        ranges[c.group].1 = k + 1;
+    }
+    let any_sigma = comps.iter().any(|c| c.sigma > 0.0);
+    let na = dims.na;
+    // Per antenna, component-major: E = A exp(i phase).
+    let (mut er, mut ei) = (vec![0.0f64; na * nc], vec![0.0f64; na * nc]);
+    let mut iono = vec![0.0f64; na * nc];
+    let mut volt = vec![1.0f64; na];
+    let mut amp = vec![0.0f64; nc];
+    for pt in 0..dims.npt {
+        for step in 0..dims.steps {
+            if with_iono {
+                for a in 0..na {
+                    for (k, c) in comps.iter().enumerate() {
+                        iono[a * nc + k] = ap.iono_phase(a, step, c.dir.0, c.dir.1);
+                    }
+                }
+            }
+            for chan in 0..dims.nchan {
+                let fac = 1.0 + vis[dims.index(pt, step, 0, 1, chan)].x;
+                for (k, c) in comps.iter().enumerate() {
+                    ap.voltages(step, pt, c.dir.0, c.dir.1, fac, &mut volt);
+                    amp[k] = (c.flux + c.flux1 * (fac - 1.0))
+                        / ap.sensitivity(c.dir.0, c.dir.1, if ap.wideband { 1.0 } else { fac });
+                    for a in 0..na {
+                        // Antenna uvw relative to antenna 0.
+                        let (u, v, w) = if a == 0 { (0.0, 0.0, 0.0) } else {
+                            let b = &vis[dims.index(pt, step, 0, a, chan)];
+                            (b.u, b.v, b.w)
+                        };
+                        let phz = -2.0 * PI * (u * c.pos.0 + v * c.pos.1 + w * c.q)
+                            + iono[a * nc + k] / fac;
+                        let (s, co) = phz.sin_cos();
+                        er[a * nc + k] = volt[a] * co;
+                        ei[a * nc + k] = volt[a] * s;
+                    }
+                }
+                for i in 0..na {
+                    for j in i + 1..na {
+                        let n = dims.index(pt, step, i, j, chan);
+                        let r2 = vis[n].u * vis[n].u + vis[n].v * vis[n].v;
+                        let (eir, eii) = (&er[i * nc..(i + 1) * nc], &ei[i * nc..(i + 1) * nc]);
+                        let (ejr, eji) = (&er[j * nc..(j + 1) * nc], &ei[j * nc..(j + 1) * nc]);
+                        for (g, &(lo, hi)) in ranges.iter().enumerate() {
+                            let (mut re, mut im) = (0.0, 0.0);
+                            for k in lo..hi {
+                                let mut f = amp[k];
+                                if any_sigma && comps[k].sigma > 0.0 {
+                                    f *= (-2.0 * PI * PI * comps[k].sigma.powi(2) * r2).exp();
+                                }
+                                // E_j conj(E_i)
+                                re += f * (ejr[k] * eir[k] + eji[k] * eii[k]);
+                                im += f * (eji[k] * eir[k] - ejr[k] * eii[k]);
+                            }
+                            out[n * ngroups + g] = (re, im);
+                        }
+                    }
+                }
+            }
         }
+    }
+    out
+}
+
+/// CLEAN components merged per pixel and scale, strongest first.
+fn merge_components(components: &[CleanComp], dl: f64, theta_b: f64, keep: usize) -> Vec<ModelComp> {
+    let mut agg: std::collections::BTreeMap<(usize, usize, i32), (f64, f64, f64)> = Default::default();
+    for c in components {
+        let e = agg.entry((c.bx, c.by, (c.sigma * 16.0).round() as i32)).or_insert((0.0, 0.0, c.sigma));
+        e.0 += c.flux;
+        e.1 += c.flux1;
+    }
+    let mut model: Vec<ModelComp> = agg.into_iter().map(|((bx, by, _), (flux, flux1, sigma))| {
+        let x = (bx as f64 - M as f64 / 2.0) * dl;
+        let y = (by as f64 - M as f64 / 2.0) * dl;
+        ModelComp { pos: (x, y), dir: (x, y), q: q_of_r(x.hypot(y), theta_b),
+                    flux, flux1, sigma: sigma * dl, group: 0 }
+    }).collect();
+    model.sort_by(|a, b| b.flux.abs().total_cmp(&a.flux.abs()));
+    model.truncate(keep);
+    model
+}
+
+/// Largest |value| in the search box: (value, column, row).
+fn peak_abs(img: &[f64], lo: usize, hi: usize) -> (f64, usize, usize) {
+    let (mut best, mut bx, mut by) = (0.0f64, M / 2, M / 2);
+    for r in lo..hi {
+        let row = &img[r * M + lo..r * M + hi];
+        // Lane-wise maximum: vectorizes, unlike a plain fold.
+        let mut lanes = [0.0f64; 8];
+        let mut chunks = row.chunks_exact(8);
+        for ch in &mut chunks {
+            for k in 0..8 {
+                let a = ch[k].abs();
+                lanes[k] = if a > lanes[k] { a } else { lanes[k] };
+            }
+        }
+        let mut m = lanes.iter().cloned().fold(0.0, f64::max);
+        for x in chunks.remainder() { m = m.max(x.abs()); }
+        if m > best {
+            best = m;
+            by = r;
+            bx = lo + row.iter().position(|x| x.abs() == m).unwrap_or(0);
+        }
+    }
+    (best, bx, by)
+}
+
+/// Grid + FFT + CLEAN + restore, with two-term Taylor multi-frequency
+/// synthesis (I(nu) = I0 + I1 x, x = (nu-f0)/f0, alpha = I1/I0) and
+/// optional multi-scale components. Dirty images D0/D1 and PSFs
+/// PSF_m = FT{x^m sampling} give the MT-MFS minor cycle: solve the 2x2
+/// system [P0 P1; P1 P2] [a0; a1] = [res0; res1] at the peak, then
+///   res0 -= a0 T0 + a1 T1,  res1 -= a0 T1 + a1 T2
+/// where T_m are scale-convolved PSFs and P_m their peaks. With one channel
+/// x=0 and this reduces exactly to Högbom / multi-scale CLEAN of I0.
+/// sigma_chan is the noise per visibility component.
+fn image_and_clean(vis: &[Vis], dims: VisDims, inp: &RadioInput, dl: f64, sigma_chan: f64,
+                   theta_b: f64, aproj: Option<&AProj>) -> Imaging {
+    let du = 1.0 / (M as f64 * dl);
+    // Grid cells of a visibility and its conjugate.
+    let wrap = |k: i32| k.rem_euclid(M as i32) as usize;
+    let cells: Vec<(usize, usize)> = vis.iter().map(|v| {
+        let (iu, iv) = ((v.u / du).round() as i32, (v.v / du).round() as i32);
+        (wrap(iv) * M + wrap(iu), wrap(-iv) * M + wrap(-iu))
+    }).collect();
+    let mut density = vec![0.0f64; M * M];
+    for (v, &(p, m)) in vis.iter().zip(&cells) {
+        if v.flagged { continue; }
+        density[p] += 1.0;
+        density[m] += 1.0;
     }
     let alpha_w = ((2.0 - inp.robust.clamp(-2.0, 2.0)) / 4.0).clamp(0.0, 1.0);
-    let multi_freq = vis.iter().any(|v| v.x.abs() > 1e-9);
-    let mut grid_v0 = vec![0.0f64; 2 * M * M];
-    let mut grid_v1 = vec![0.0f64; 2 * M * M];
-    let mut grid_w0 = vec![0.0f64; 2 * M * M];
-    let mut grid_w1 = vec![0.0f64; 2 * M * M];
-    let mut grid_w2 = vec![0.0f64; 2 * M * M];
-    let mut wsum = 0.0;
-    // (u, v, w, x, weight) per visibility, for w-term PSF templates.
-    let mut vis_w: Vec<(f64, f64, f64, f64, f64, usize, usize, usize, usize)> = Vec::with_capacity(vis.len());
-    for v in vis {
-        if v.flagged { continue; }
-        let r2 = v.u * v.u + v.v * v.v;
-        let taper_w = (-2.7726 * (inp.taper.clamp(0.0, 1.0)).powi(2) * r2).exp();
-        for sgn in [1.0, -1.0] {
-            let iu = cell(sgn * v.u).rem_euclid(M as i32) as usize;
-            let iv = cell(sgn * v.v).rem_euclid(M as i32) as usize;
-            let d = density[iv * M + iu].max(1.0);
-            let w = taper_w / d.powf(alpha_w);
-            if sgn > 0.0 { vis_w.push((v.u, v.v, v.w, v.x, w, v.i, v.j, v.step, v.pt)); }
-            let idx = iv * M + iu;
-            grid_v0[2 * idx] += w * v.re;
-            grid_v0[2 * idx + 1] += w * sgn * v.im;
-            grid_v1[2 * idx] += w * v.x * v.re;
-            grid_v1[2 * idx + 1] += w * v.x * sgn * v.im;
-            grid_w0[2 * idx] += w;
-            grid_w1[2 * idx] += w * v.x;
-            grid_w2[2 * idx] += w * v.x * v.x;
-            wsum += w;
+    let taper_k = -2.7726 * inp.taper.clamp(0.0, 1.0).powi(2);
+    let weights: Vec<f64> = vis.iter().zip(&cells).map(|(v, &(p, _))| {
+        if v.flagged { return 0.0; }
+        (taper_k * (v.u * v.u + v.v * v.v)).exp() / density[p].max(1.0).powf(alpha_w)
+    }).collect();
+    let w1: f64 = weights.iter().sum();
+    let w2: f64 = weights.iter().map(|w| w * w).sum();
+    let wsum = (2.0 * w1).max(1e-12);
+    // Image noise for these weights: sigma sqrt(sum w^2) / sum w. Natural
+    // weighting gives the radiometer limit; anything else is noisier.
+    let sigma_img = if w1 > 0.0 { sigma_chan * w2.sqrt() / w1 } else { 0.0 };
+    let multi_freq = dims.nchan > 1 && vis.iter().any(|v| v.x.abs() > 1e-9);
+    // Grid value(n) (complex, one per visibility) with its conjugate.
+    let grid = |value: &dyn Fn(usize) -> (f64, f64)| -> Vec<f64> {
+        let mut g = vec![0.0f64; 2 * M * M];
+        for (n, &(p, m)) in cells.iter().enumerate() {
+            if weights[n] == 0.0 { continue; }
+            let (re, im) = value(n);
+            let s = weights[n] / wsum;
+            g[2 * p] += s * re;
+            g[2 * p + 1] += s * im;
+            g[2 * m] += s * re;
+            g[2 * m + 1] -= s * im;
         }
-    }
-    let norm = |grid: &[f64]| -> Vec<f64> {
-        let mut img = ifft2_image(grid);
-        for x in img.iter_mut() { *x /= wsum; }
-        img
+        g
     };
-    let mut dirty = norm(&grid_v0);
-    let mut dirty1 = norm(&grid_v1);
-    let mut beam = norm(&grid_w0);
-    let mut psf1 = norm(&grid_w1);
-    let mut psf2 = norm(&grid_w2);
-    let bpeak = beam[(M / 2) * M + M / 2];
-    if bpeak.abs() > 1e-12 {
-        for img in [&mut dirty, &mut dirty1, &mut beam, &mut psf1, &mut psf2] {
-            for x in img.iter_mut() { *x /= bpeak; }
-        }
-    }
+    let (dirty, beam) = ifft2_images(&grid(&|n| (vis[n].re, vis[n].im)), &grid(&|_| (1.0, 0.0)));
+    let (dirty1, psf1, psf2) = if multi_freq {
+        let gw1 = grid(&|n| (vis[n].x, 0.0));
+        let (d1, p1) = ifft2_images(&grid(&|n| (vis[n].x * vis[n].re, vis[n].x * vis[n].im)), &gw1);
+        let (p2, _) = ifft2_images(&grid(&|n| (vis[n].x * vis[n].x, 0.0)), &gw1);
+        (d1, p1, p2)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
     let fwhm_axis = |horizontal: bool| -> f64 {
         let c = M / 2;
         let get = |k: usize| if horizontal { beam[c * M + c + k] } else { beam[(c + k) * M + c] };
@@ -721,21 +882,16 @@ fn image_and_clean(vis: &[Vis], inp: &RadioInput, dl: f64, sigma_img: f64, theta
     let fwhm_pix = 0.5 * (fwhm_x + fwhm_y);
     let excl = (2.0 * fwhm_x.min(fwhm_y)).max(4.0);
     let mut sidelobe = 0.0f64;
-    for r in 0..M {
-        for c in 0..M {
+    for r in (M - N) / 2 + 1..(M + N) / 2 {
+        for c in (M - N) / 2 + 1..(M + N) / 2 {
             let dx = c as f64 - M as f64 / 2.0;
             let dy = r as f64 - M as f64 / 2.0;
-            if (dx * dx + dy * dy).sqrt() > excl
-                && dx.abs() < N as f64 / 2.0 && dy.abs() < N as f64 / 2.0 {
-                sidelobe = sidelobe.max(beam[r * M + c].abs());
-            }
+            if dx.hypot(dy) > excl { sidelobe = sidelobe.max(beam[r * M + c].abs()); }
         }
     }
-    // Templates: (sigma_pix, peak_factor, T0, T1, T2, pf1, pf2) with
-    // T_m = (PSF_m (*) G_sigma) / pf0. With w-correction the PSF depends
-    // on source distance from phase centre (non-coplanar baselines
-    // defocus off-axis sources), so templates are cached per radial bin
-    // of q(r); without it there is a single bin at q=0.
+    // With w-correction the PSF depends on source distance from the phase
+    // centre (non-coplanar baselines defocus off-axis sources), so templates
+    // are cached per radial bin of q(r); without it one bin at q=0.
     let scales: Vec<f64> = if inp.clean_mode > 0.5 {
         [0.0, 0.35, 0.7, 1.4, 2.8].iter().map(|k| k * fwhm_pix.min(12.0)).collect()
     } else {
@@ -747,236 +903,234 @@ fn image_and_clean(vis: &[Vis], inp: &RadioInput, dl: f64, sigma_img: f64, theta
     let bins: Vec<(f64, f64, f64)> = if aproj.is_some() {
         // Finer bins when the ionospheric screen is being corrected:
         // phase varies on ~few-beam direction scales (isoplanatic patch).
-        let centers_1d: &[f64] = if inp.iono_correct > 0.5 {
-            &[-10.0, -7.5, -5.0, -2.5, 0.0, 2.5, 5.0, 7.5, 10.0]
-        } else {
-            &[-10.0, -5.0, 0.0, 5.0, 10.0]
-        };
-        let mut v = Vec::new();
-        for &cy in centers_1d {
-            for &cx in centers_1d {
-                let r = (cx * cx + cy * cy).sqrt();
-                v.push((cx, cy, if w_correct { q_of_r(r, theta_b) } else { 0.0 }));
-            }
-        }
-        v
+        let step = if inp.iono_correct > 0.5 { 2.5 } else { 5.0 };
+        let n = (20.0f64 / step) as usize + 1;
+        (0..n * n).map(|k| {
+            let (cx, cy) = (-10.0 + step * (k % n) as f64, -10.0 + step * (k / n) as f64);
+            (cx, cy, if w_correct { q_of_r(cx.hypot(cy), theta_b) } else { 0.0 })
+        }).collect()
     } else if w_correct {
         [0.0, 1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 13.0]
             .iter().map(|&r| (0.0, 0.0, q_of_r(r, theta_b))).collect()
     } else {
         vec![(0.0, 0.0, 0.0)]
     };
-    type Template = (f64, f64, Vec<f64>, Vec<f64>, Vec<f64>, f64, f64);
-    let mut template_cache: Vec<Option<Template>> =
-        (0..bins.len() * scales.len()).map(|_| None).collect();
-    let make_template = |bin: (f64, f64, f64), sigma: f64,
-                         vis_w: &[(f64, f64, f64, f64, f64, usize, usize, usize, usize)],
-                         beam: &[f64], psf1: &[f64], psf2: &[f64]| -> Template {
-        // PSF_m for a source at the bin centre: grid weights carry the
-        // w-term phase exp(-2 pi i w q) and the A-projection factor
-        // A_i A_j / mean-PB for that direction.
+    /// Scale-convolved PSFs, normalised to T0 peak = 1; pf_m = PSF_m there.
+    /// A phase screen also moves a source: (ox, oy) is where the template
+    /// peaks relative to the true position, so a component found at the
+    /// residual peak belongs at peak - (ox, oy).
+    struct Template { t: [Vec<f64>; 3], pf: [f64; 3], ox: isize, oy: isize }
+    let no_pb = AProj { offsets: vec![(0.0, 0.0); dims.na], q_ang: vec![0.0], pb: 1e9,
+        centers: vec![(0.0, 0.0)], iono_modes: Vec::new(), ant_pos: vec![(0.0, 0.0)],
+        iono_rms: 0.0, iono_est: None, iono_est_steps: 1, wideband: true };
+    let position_psfs = |bin: (f64, f64, f64)| -> [Vec<f64>; 3] {
         let (cx, cy, q) = bin;
-        let psf_m = |m: i32| -> Vec<f64> {
-            if q.abs() < 1e-12 && aproj.is_none() {
-                return match m { 0 => beam.to_vec(), 1 => psf1.to_vec(), _ => psf2.to_vec() };
-            }
-            let mut grid = vec![0.0f64; 2 * M * M];
-            for &(u, v, w, x, wt, ai, aj, step, pt) in vis_w {
-                let mut coeff = wt * x.powi(m);
-                let mut dphi = 0.0;
-                if let Some(ap) = aproj {
-                    coeff *= ap.factor(ai, aj, step, pt, cx, cy, 1.0 + x);
-                    dphi = ap.iono_phase(aj, step, cx, cy, 1.0 + x)
-                        - ap.iono_phase(ai, step, cx, cy, 1.0 + x);
-                }
-                let phz = -2.0 * PI * w * q + dphi;
-                let (cr, ci) = (coeff * phz.cos(), coeff * phz.sin());
-                let iu = cell(u).rem_euclid(M as i32) as usize;
-                let iv = cell(v).rem_euclid(M as i32) as usize;
-                let idx = iv * M + iu;
-                grid[2 * idx] += cr;
-                grid[2 * idx + 1] += ci;
-                let iu2 = cell(-u).rem_euclid(M as i32) as usize;
-                let iv2 = cell(-v).rem_euclid(M as i32) as usize;
-                let idx2 = iv2 * M + iu2;
-                grid[2 * idx2] += cr;
-                grid[2 * idx2 + 1] -= ci;
-            }
-            let mut img = ifft2_image(&grid);
-            for val in img.iter_mut() { *val /= wsum * bpeak; }
-            img
-        };
-        let c0 = convolve_gauss(&psf_m(0), sigma);
-        let pf0 = c0[(M / 2) * M + M / 2].max(1e-6);
-        let (t1, pf1, t2, pf2) = if multi_freq {
-            let c1 = convolve_gauss(&psf_m(1), sigma);
-            let c2 = convolve_gauss(&psf_m(2), sigma);
-            let pf1 = c1[(M / 2) * M + M / 2];
-            let pf2 = c2[(M / 2) * M + M / 2];
-            (c1.iter().map(|x| x / pf0).collect::<Vec<_>>(), pf1,
-             c2.iter().map(|x| x / pf0).collect::<Vec<_>>(), pf2)
-        } else {
-            (Vec::new(), 0.0, Vec::new(), 0.0)
-        };
-        let t0: Vec<f64> = c0.iter().map(|x| x / pf0).collect();
-        (sigma, pf0, t0, t1, t2, pf1, pf2)
+        if q.abs() < 1e-12 && aproj.is_none() {
+            return [beam.clone(), psf1.clone(), psf2.clone()];
+        }
+        // PSF for a source at the bin centre: weights carry the w phase and
+        // the direction-dependent response A_i A_j / S, screen phase included.
+        let comp = ModelComp { pos: (0.0, 0.0), dir: (cx, cy), q, flux: 1.0, flux1: 0.0,
+                               sigma: 0.0, group: 0 };
+        let ap = aproj.unwrap_or(&no_pb);
+        let resp = predict(vis, dims, &[comp], 1, ap, true);
+        let g0 = grid(&|n| resp[n]);
+        if !multi_freq {
+            let (p0, _) = ifft2_images(&g0, &g0);
+            return [p0, Vec::new(), Vec::new()];
+        }
+        let scaled = |m: i32| grid(&|n| {
+            let k = vis[n].x.powi(m);
+            (resp[n].0 * k, resp[n].1 * k)
+        });
+        let (p0, p1) = ifft2_images(&g0, &scaled(1));
+        let g2 = scaled(2);
+        let (p2, _) = ifft2_images(&g2, &g2);
+        [p0, p1, p2]
     };
+    let mut psf_cache: Vec<Option<[Vec<f64>; 3]>> = (0..bins.len()).map(|_| None).collect();
+    let mut cache: Vec<Option<Template>> = (0..bins.len() * scales.len()).map(|_| None).collect();
+    let centre = (M / 2) * M + M / 2;
     // CLEAN minor cycle.
-    let dirty_peak = dirty.iter().cloned().fold(f64::MIN, f64::max);
-    let threshold = (3.0 * sigma_img).max(0.01 * dirty_peak.abs());
-    let mut residual = dirty.clone();
-    let mut residual1 = dirty1.clone();
-    let mut components: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
-    let max_iter = inp.clean_iter.clamp(0.0, 5000.0) as usize;
-    let gain = inp.clean_gain.clamp(0.01, 1.0);
+    let peak_all = |img: &[f64]| img.iter().cloned().fold(f64::MIN, f64::max);
+    let dirty_peak = peak_all(&dirty);
     let lo = M / 2 - N / 2 + 8;
     let hi = M / 2 + N / 2 - 8;
+    // Stokes Q/U/V can peak negative: thresholds use |peak|.
+    let dirty_abs = peak_abs(&dirty, lo, hi).0;
+    let threshold = (3.0 * sigma_img).max(0.01 * dirty_abs).max(1e-12);
+    let mut residual = dirty.clone();
+    let mut residual1 = dirty1;
+    let mut components: Vec<CleanComp> = Vec::new();
+    let max_iter = inp.clean_iter.clamp(0.0, 5000.0) as usize;
+    let gain = inp.clean_gain.clamp(0.01, 1.0);
     let mut iter_done = 0usize;
+    // Only the displayed field is searched, so point CLEAN need not update
+    // the zero-padded margin on every iteration. Multi-scale fits windows
+    // that reach into it, and feathering needs the whole image.
+    let full = inp.clean_mode > 0.5 || inp.feather > 0.5;
+    let (win_lo, win_hi) = if full { (0, M) } else { ((M - N) / 2, (M + N) / 2) };
     // Least-squares amplitude of a template at (bx,by) in an image.
-    let ls_amp = |img: &[f64], t: &[f64], bx: usize, by: usize, rad: i32| -> (f64, f64) {
+    let ls_amp = |img: &[f64], t: &[f64], bx: usize, by: usize, rad: usize| -> (f64, f64) {
         let (mut num, mut den) = (0.0, 0.0);
-        for dy in -rad..=rad {
-            let r = by as i32 + dy;
-            let br = M as i32 / 2 + dy;
-            if r < 0 || r >= M as i32 || br < 0 || br >= M as i32 { continue; }
-            for dx in -rad..=rad {
-                let c = bx as i32 + dx;
-                let bc = M as i32 / 2 + dx;
-                if c < 0 || c >= M as i32 || bc < 0 || bc >= M as i32 { continue; }
-                let tv = t[br as usize * M + bc as usize];
-                num += img[r as usize * M + c as usize] * tv;
+        let (c0, c1) = (bx.saturating_sub(rad), (bx + rad + 1).min(M));
+        for r in by.saturating_sub(rad)..(by + rad + 1).min(M) {
+            let br = r + M / 2 - by;
+            let trow = &t[br * M + c0 + M / 2 - bx..br * M + c1 + M / 2 - bx];
+            for (x, tv) in img[r * M + c0..r * M + c1].iter().zip(trow) {
+                num += x * tv;
                 den += tv * tv;
             }
         }
         if den > 1e-12 { (num / den, den) } else { (0.0, 0.0) }
     };
-    for _ in 0..max_iter {
-        let (mut best, mut bx, mut by) = (0.0f64, M / 2, M / 2);
-        for r in lo..hi {
-            for c in lo..hi {
-                let a = residual[r * M + c].abs();
-                if a > best { best = a; bx = c; by = r; }
-            }
-        }
+    let mut lowest = f64::INFINITY;
+    while iter_done < max_iter {
+        let (best, bx, by) = peak_abs(&residual, lo, hi);
+        // Threshold also stops an empty (fully flagged) data set.
         if best < threshold { break; }
         // Divergence guard: mismatched DD templates (bin edges, deep
         // cleaning) can amplify instead of subtract. Stop rather than
         // run away to unphysical fluxes.
-        if iter_done > 20 && best > 3.0 * dirty_peak.abs() { break; }
-        // Radial w-term bin for this component position.
+        if best > 2.0 * lowest { break; }
+        lowest = lowest.min(best);
         let bin = if bins.len() > 1 {
-            let x_beams = (bx as f64 - M as f64 / 2.0) * dl;
-            let y_beams = (by as f64 - M as f64 / 2.0) * dl;
-            if aproj.is_some() {
-                bins.iter().enumerate()
-                    .min_by(|a, b| {
-                        let da = (a.1.0 - x_beams).powi(2) + (a.1.1 - y_beams).powi(2);
-                        let db = (b.1.0 - x_beams).powi(2) + (b.1.1 - y_beams).powi(2);
-                        da.partial_cmp(&db).unwrap()
-                    })
-                    .map(|(i, _)| i).unwrap_or(0)
+            let x = (bx as f64 - M as f64 / 2.0) * dl;
+            let y = (by as f64 - M as f64 / 2.0) * dl;
+            let q = q_of_r(x.hypot(y), theta_b);
+            let dist = |b: &(f64, f64, f64)| if aproj.is_some() {
+                (b.0 - x).powi(2) + (b.1 - y).powi(2)
             } else {
-                let q = q_of_r((x_beams * x_beams + y_beams * y_beams).sqrt(), theta_b);
-                bins.iter().enumerate()
-                    .min_by(|a, b| (a.1.2 - q).abs().partial_cmp(&(b.1.2 - q).abs()).unwrap())
-                    .map(|(i, _)| i).unwrap_or(0)
-            }
+                (b.2 - q).abs()
+            };
+            bins.iter().enumerate()
+                .min_by(|a, b| dist(a.1).total_cmp(&dist(b.1)))
+                .map_or(0, |(i, _)| i)
         } else { 0 };
-        for si in 0..scales.len() {
-            let idx = bin * scales.len() + si;
-            if template_cache[idx].is_none() {
-                template_cache[idx] = Some(make_template(
-                    bins[bin], scales[si], &vis_w, &beam, &psf1, &psf2));
+        for (si, &sigma) in scales.iter().enumerate() {
+            let slot = &mut cache[bin * scales.len() + si];
+            if slot.is_some() { continue; }
+            let psfs = psf_cache[bin].get_or_insert_with(|| position_psfs(bins[bin]));
+            let mut t = [Vec::new(), Vec::new(), Vec::new()];
+            let mut pf = [0.0; 3];
+            for m in 0..if multi_freq { 3 } else { 1 } {
+                t[m] = convolve_gauss(&psfs[m], sigma);
             }
+            // The peak is within a couple of beams of the centre.
+            let reach = (2.0 * fwhm_pix).ceil().min(24.0) as usize;
+            let (mut at, mut ox, mut oy) = (centre, 0isize, 0isize);
+            if aproj.is_some() {
+                for r in M / 2 - reach..=M / 2 + reach {
+                    for c in M / 2 - reach..=M / 2 + reach {
+                        if t[0][r * M + c] > t[0][at] * (1.0 + 1e-9) {
+                            at = r * M + c;
+                            (ox, oy) = (c as isize - M as isize / 2, r as isize - M as isize / 2);
+                        }
+                    }
+                }
+            }
+            for m in 0..if multi_freq { 3 } else { 1 } { pf[m] = t[m][at]; }
+            pf[0] = pf[0].max(1e-6);
+            for img in t.iter_mut() { for x in img.iter_mut() { *x /= pf[0]; } }
+            *slot = Some(Template { t, pf, ox, oy });
         }
         // Choose the scale explaining the most residual energy at the peak,
         // with a mild bias toward larger scales (Cornwell scale bias).
         let mut chosen = 0usize;
-        let mut amp = residual[by * M + bx];
+        let (mut r0, mut r1) = (residual[by * M + bx],
+                                if multi_freq { residual1[by * M + bx] } else { 0.0 });
         if scales.len() > 1 {
+            let radius = |sigma: f64| ((3.0 * (sigma + fwhm_pix)).ceil() as usize).clamp(6, 64);
             let mut best_score = f64::MIN;
-            for si in 0..scales.len() {
-                let (sigma, _pf0, t0, _, _, _, _) =
-                    template_cache[bin * scales.len() + si].as_ref().unwrap();
-                let rad = (3.0 * (sigma + fwhm_pix)).ceil() as i32;
-                let rad = rad.clamp(6, 64);
-                let (a, den) = ls_amp(&residual, t0, bx, by, rad);
+            for (si, &sigma) in scales.iter().enumerate() {
+                let tp = cache[bin * scales.len() + si].as_ref().unwrap();
+                let (cx, cy) = source_pixel(bx, by, tp.ox, tp.oy);
+                let (a, den) = ls_amp(&residual, &tp.t[0], cx, cy, radius(sigma));
                 let bias = 1.0 + 0.1 * (1.0 + sigma / fwhm_pix.max(1.0)).ln();
                 let score = a * a * den * bias;
                 if score > best_score {
                     best_score = score;
                     chosen = si;
-                    amp = a;
+                    r0 = a;
                 }
             }
+            if multi_freq {
+                let tp = cache[bin * scales.len() + chosen].as_ref().unwrap();
+                let (cx, cy) = source_pixel(bx, by, tp.ox, tp.oy);
+                r1 = ls_amp(&residual1, &tp.t[0], cx, cy, radius(scales[chosen])).0;
+            }
         }
-        let (sigma, pf0, t0, t1, t2, pf1, pf2) =
-            template_cache[bin * scales.len() + chosen].as_ref().unwrap();
-        let (sigma, pf0, pf1, pf2) = (*sigma, *pf0, *pf1, *pf2);
-        // Spectral index of this component from the Taylor residual.
-        let alpha_c = if multi_freq && pf2.abs() > 1e-4 && amp.abs() > 1e-9 {
-            let rad = (3.0 * (sigma + fwhm_pix)).ceil() as i32;
-            let (amp1, _) = ls_amp(&residual1, t0, bx, by, rad.clamp(6, 64));
-            ((amp1 * pf0 / amp - pf1) / pf2).clamp(-2.5, 1.5)
+        let Template { t, pf, ox, oy } = cache[bin * scales.len() + chosen].as_ref().unwrap();
+        // Joint solve for the two Taylor coefficients at the peak.
+        let det = pf[0] * pf[2] - pf[1] * pf[1];
+        let (a0, a1) = if multi_freq && det > 1e-3 * pf[0] * pf[0] {
+            ((pf[2] * r0 - pf[1] * r1) / det, (pf[0] * r1 - pf[1] * r0) / det)
         } else {
-            0.0
+            (r0 / pf[0], 0.0)
         };
-        let flux = gain * amp / pf0;
-        components.push((bx, by, flux, sigma, alpha_c));
-        // Subtract templates (full field: truncation diverges on fringe
-        // beams, decision D9).
-        let sub = gain * amp;
-        let r_lo = (by as i32 - M as i32 / 2).max(0) as usize;
-        let r_hi = (by as i32 + M as i32 / 2).min(M as i32) as usize;
-        let c_lo = (bx as i32 - M as i32 / 2).max(0) as usize;
-        let c_hi = (bx as i32 + M as i32 / 2).min(M as i32) as usize;
-        for r in r_lo..r_hi {
-            let br = (r as i32 - by as i32 + M as i32 / 2) as usize;
-            for c in c_lo..c_hi {
-                let bc = (c as i32 - bx as i32 + M as i32 / 2) as usize;
-                let bi = br * M + bc;
-                if multi_freq {
-                    residual[r * M + c] -= sub * (t0[bi] + alpha_c * t1[bi]);
-                    residual1[r * M + c] -= sub * (t1[bi] + alpha_c * t2[bi]);
-                } else {
-                    residual[r * M + c] -= sub * t0[bi];
+        let (flux, flux1) = (gain * a0, gain * a1);
+        let (bx, by) = source_pixel(bx, by, *ox, *oy);
+        components.push(CleanComp { bx, by, flux, flux1, sigma: scales[chosen] });
+        // Subtract templates over the whole window (truncating to the beam
+        // core diverges on fringe beams, decision D9).
+        let (s0, s1) = (flux * pf[0], flux1 * pf[0]);
+        let c_lo = win_lo.max(bx.saturating_sub(M / 2));
+        let c_hi = win_hi.min(bx + M / 2);
+        for r in win_lo.max(by.saturating_sub(M / 2))..win_hi.min(by + M / 2) {
+            let br = (r + M / 2 - by) * M;
+            let tr = br + c_lo + M / 2 - bx..br + c_hi + M / 2 - bx;
+            let row = &mut residual[r * M + c_lo..r * M + c_hi];
+            if multi_freq {
+                let row1 = &mut residual1[r * M + c_lo..r * M + c_hi];
+                for ((((x, y), t0), t1), t2) in row.iter_mut().zip(row1)
+                    .zip(&t[0][tr.clone()]).zip(&t[1][tr.clone()]).zip(&t[2][tr]) {
+                    *x -= s0 * t0 + s1 * t1;
+                    *y -= s0 * t1 + s1 * t2;
                 }
+            } else {
+                for (x, t0) in row.iter_mut().zip(&t[0][tr]) { *x -= s0 * t0; }
             }
         }
         iter_done += 1;
     }
-    let recovered: f64 = components.iter().map(|c| c.2).sum();
-    let sigma_x = (fwhm_x.min(28.0) / 2.3548).max(0.6);
-    let sigma_y = (fwhm_y.min(28.0) / 2.3548).max(0.6);
+    let recovered: f64 = components.iter().map(|c| c.flux).sum();
+    let (sigma_x, sigma_y) = clean_beam(fwhm_x, fwhm_y);
     let mut clean = residual.clone();
     let mut stamps0 = vec![0.0f64; M * M];
     let mut stamps1 = vec![0.0f64; M * M];
-    for &(bx, by, flux, sigma, alpha_c) in &components {
-        let sx = (sigma_x.powi(2) + sigma.powi(2)).sqrt();
-        let sy = (sigma_y.powi(2) + sigma.powi(2)).sqrt();
-        let peak = flux * sigma_x * sigma_y / (sx * sy);
-        stamp_gauss(&mut clean, bx as f64, by as f64, peak, sx, sy);
-        stamp_gauss(&mut stamps0, bx as f64, by as f64, peak, sx, sy);
-        stamp_gauss(&mut stamps1, bx as f64, by as f64, peak * alpha_c, sx, sy);
+    for c in merge_components(&components, 1.0, 0.0, usize::MAX) {
+        let sx = sigma_x.hypot(c.sigma);
+        let sy = sigma_y.hypot(c.sigma);
+        let k = sigma_x * sigma_y / (sx * sy);
+        let (px, py) = (c.pos.0 + M as f64 / 2.0, c.pos.1 + M as f64 / 2.0);
+        stamp_gauss(&mut stamps0, px, py, c.flux * k, sx, sy);
+        if multi_freq { stamp_gauss(&mut stamps1, px, py, c.flux1 * k, sx, sy); }
     }
+    for (x, s) in clean.iter_mut().zip(&stamps0) { *x += s; }
     // Alpha map from restored components only, masked where I0 is faint.
     let peak0 = stamps0.iter().cloned().fold(0.0f64, f64::max);
     let mut alpha_img = vec![999.0f64; M * M];
     if multi_freq && peak0 > 0.0 {
         for n in 0..M * M {
             if stamps0[n] > 0.08 * peak0 {
-                alpha_img[n] = (stamps1[n] / stamps0[n]).clamp(-2.5, 1.5);
+                alpha_img[n] = (stamps1[n] / stamps0[n]).clamp(-3.0, 2.0);
             }
         }
     }
     let occupied = density.iter().filter(|&&d| d > 0.0).count() as f64;
     Imaging { beam, dirty, clean, residual, alpha_img, components, dirty_peak,
-              iter_done, recovered, fwhm_x, fwhm_y, sidelobe, wsum, occupied }
+              iter_done, recovered, fwhm_x, fwhm_y, sidelobe, wsum, occupied, sigma_img }
 }
 
-fn pair_index(na: usize, i: usize, j: usize) -> usize {
-    // i < j; visibilities are stored step-major, then i<j pairs.
-    i * (na - 1) - (i * i - i) / 2 + (j - i - 1)
+/// True source pixel for a residual peak, given the template peak offset.
+fn source_pixel(bx: usize, by: usize, ox: isize, oy: isize) -> (usize, usize) {
+    let shift = |b: usize, o: isize| (b as isize - o).clamp(0, M as isize - 1) as usize;
+    (shift(bx, ox), shift(by, oy))
+}
+
+/// Restoring-beam sigmas (pixels) from the dirty-beam FWHMs.
+fn clean_beam(fwhm_x: f64, fwhm_y: f64) -> (f64, f64) {
+    ((fwhm_x.min(28.0) / 2.3548).max(0.6), (fwhm_y.min(28.0) / 2.3548).max(0.6))
 }
 
 /// Closure phase / amplitude residuals against the true sky.
@@ -984,12 +1138,12 @@ fn pair_index(na: usize, i: usize, j: usize) -> usize {
 /// calibration errors present the residuals stay at the thermal-noise
 /// level no matter how large the phase errors are. Returns
 /// (phase rms deg, amplitude rms %, triangles used).
-fn closure_stats(vis: &[Vis], na: usize, steps: usize, nchan: usize) -> (f64, f64, f64) {
+fn closure_stats(vis: &[Vis], dims: VisDims) -> (f64, f64, f64) {
+    let VisDims { na, steps, .. } = dims;
     if na < 3 { return (0.0, 0.0, 0.0); }
-    let nbase = na * (na - 1) / 2;
     let get = |step: usize, i: usize, j: usize| -> &Vis {
-        // Channel 0 of each (step, baseline); vis are step/pair/channel-major.
-        &vis[(step * nbase + pair_index(na, i, j)) * nchan]
+        // First pointing and channel of each (step, baseline).
+        &vis[dims.index(0, step, i, j, 0)]
     };
     let step_stride = (steps / 13).max(1);
     let (mut sp, mut sa, mut count) = (0.0, 0.0, 0usize);
@@ -1071,130 +1225,99 @@ fn closure_stats(vis: &[Vis], na: usize, steps: usize, nchan: usize) -> (f64, f6
      count as f64)
 }
 
-/// One self-calibration round: build model visibilities from CLEAN
-/// components, solve antenna gains per solution interval (Stefcal-style
-/// alternating least squares for Vobs = g_i conj(g_j) Vmodel), and divide
-/// them out. Returns (residual gain phase rms deg, gain amp rms %).
-fn selfcal_correct(
-    vis: &mut [Vis],
-    components: &[(usize, usize, f64, f64, f64)],
-    dl: f64,
-    theta_b: f64,
-    aproj: &AProj,
-    na: usize,
-    steps: usize,
-    solint: usize,
-    amp_mode: bool,
-) -> (f64, f64) {
-    // Aggregate components per pixel, keep the strongest 400.
-    let mut agg: std::collections::BTreeMap<(usize, usize, i32, i32), f64> = Default::default();
-    for &(bx, by, flux, sigma, alpha_c) in components {
-        *agg.entry((bx, by, (sigma * 2.0).round() as i32,
-                    (alpha_c * 4.0).round() as i32)).or_insert(0.0) += flux;
-    }
-    // (x_beams, y_beams, flux, sigma_beams, alpha)
-    let mut model: Vec<(f64, f64, f64, f64, f64)> = agg
-        .into_iter()
-        .map(|((bx, by, sig2, alp4), f)| ((bx as f64 - M as f64 / 2.0) * dl,
-                              (by as f64 - M as f64 / 2.0) * dl, f,
-                              sig2 as f64 / 2.0 * dl, alp4 as f64 / 4.0))
-        .collect();
-    model.sort_by(|a, b| b.2.abs().partial_cmp(&a.2.abs()).unwrap());
-    model.truncate(400);
-    if model.is_empty() || na < 2 { return (0.0, 0.0); }
-    // Model visibilities.
-    let vm: Vec<(f64, f64)> = vis
-        .iter()
-        .map(|v| {
-            let (mut re, mut im) = (0.0, 0.0);
-            for &(x, y, f, sig, alp) in &model {
-                let damp = (-2.0 * PI * PI * sig * sig * (v.u * v.u + v.v * v.v)).exp();
-                let fk = f * (1.0 + v.x).powf(alp) * damp
-                    * aproj.factor(v.i, v.j, v.step, v.pt, x, y, 1.0 + v.x);
-                let phz = -2.0 * PI * (v.u * x + v.v * y
-                    + v.w * q_of_r((x * x + y * y).sqrt(), theta_b));
-                re += fk * phz.cos();
-                im += fk * phz.sin();
+/// StEFCal: solve V_obs = g_i conj(g_j) V_model for antenna gains by
+/// alternating least squares, averaging every second iterate so the fixed
+/// point does not oscillate. fix_scale pins the mean log amplitude to 0
+/// (degenerate when the model flux is itself being solved for).
+fn solve_gains(vis: &[Vis], idx: &[usize], model: &dyn Fn(usize) -> (f64, f64),
+               na: usize, amp_mode: bool, fix_scale: bool) -> Vec<(f64, f64)> {
+    let mut g = vec![(1.0f64, 0.0f64); na];
+    let data: Vec<(usize, usize, f64, f64, f64)> = idx.iter().filter(|&&n| !vis[n].flagged)
+        .map(|&n| {
+            // conj(Vm) Vobs and |Vm|^2
+            let ((mr, mi), v) = (model(n), &vis[n]);
+            (v.i, v.j, mr * v.re + mi * v.im, mr * v.im - mi * v.re, mr * mr + mi * mi)
+        }).collect();
+    for it in 0..60 {
+        let mut num = vec![(0.0f64, 0.0f64); na];
+        let mut den = vec![0.0f64; na];
+        for &(i, j, cr, ci, m2) in &data {
+            let (gi, gj) = (g[i], g[j]);
+            // g_i <- g_j conj(Vm) Vobs;  g_j <- g_i Vm conj(Vobs)
+            num[i].0 += gj.0 * cr - gj.1 * ci;
+            num[i].1 += gj.0 * ci + gj.1 * cr;
+            den[i] += (gj.0 * gj.0 + gj.1 * gj.1) * m2;
+            num[j].0 += gi.0 * cr + gi.1 * ci;
+            num[j].1 += gi.1 * cr - gi.0 * ci;
+            den[j] += (gi.0 * gi.0 + gi.1 * gi.1) * m2;
+        }
+        let mut change = 0.0f64;
+        for a in 0..na {
+            if den[a] <= 1e-12 { continue; }
+            let mut n = (num[a].0 / den[a], num[a].1 / den[a]);
+            if it % 2 == 1 { n = (0.5 * (n.0 + g[a].0), 0.5 * (n.1 + g[a].1)); }
+            if !amp_mode {
+                let m = n.0.hypot(n.1).max(1e-12);
+                n = (n.0 / m, n.1 / m);
             }
-            (re, im)
-        })
-        .collect();
+            change = change.max((n.0 - g[a].0).hypot(n.1 - g[a].1));
+            g[a] = n;
+        }
+        if change < 1e-9 { break; }
+    }
+    // Reference phase on antenna 0, optional unit mean amplitude.
+    let m0 = g[0].0.hypot(g[0].1).max(1e-12);
+    let (mut cr, mut ci) = (g[0].0 / m0, -g[0].1 / m0);
+    if amp_mode && fix_scale {
+        let mean_log = g.iter().map(|x| x.0.hypot(x.1).max(1e-12).ln()).sum::<f64>() / na as f64;
+        cr *= (-mean_log).exp();
+        ci *= (-mean_log).exp();
+    }
+    for x in g.iter_mut() { *x = (x.0 * cr - x.1 * ci, x.0 * ci + x.1 * cr); }
+    g
+}
+
+/// Divide antenna gains out: Vcorr = Vobs / (g_i conj(g_j)).
+fn apply_gains(vis: &mut [Vis], idx: &[usize], g: &[(f64, f64)]) {
+    for &n in idx {
+        let v = &mut vis[n];
+        let (gi, gj) = (g[v.i], g[v.j]);
+        let dr = gi.0 * gj.0 + gi.1 * gj.1;
+        let di = gi.1 * gj.0 - gi.0 * gj.1;
+        let dd = (dr * dr + di * di).max(1e-12);
+        (v.re, v.im) = ((v.re * dr + v.im * di) / dd, (v.im * dr - v.re * di) / dd);
+    }
+}
+
+/// One self-calibration round: predict model visibilities from the CLEAN
+/// components, solve antenna gains per pointing and solution interval on
+/// Stokes I, and divide them out of all four Stokes sets. Returns
+/// (residual gain phase rms deg, gain amp rms %).
+fn selfcal_correct(stokes: [&mut Vec<Vis>; 4], components: &[CleanComp], dl: f64, theta_b: f64,
+                   aproj: &AProj, dims: VisDims, solint: usize, amp_mode: bool) -> (f64, f64) {
+    let model = merge_components(components, dl, theta_b, 400);
+    if model.is_empty() || dims.na < 2 { return (0.0, 0.0); }
+    let vm = predict(stokes[0], dims, &model, 1, aproj, false);
     let solint = solint.max(1);
-    let mut all_gains: Vec<(f64, f64)> = Vec::new();
-    let mut interval_start = 0;
-    while interval_start < steps {
-        let interval_end = (interval_start + solint).min(steps);
-        let idx: Vec<usize> = vis
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| !v.flagged && v.step >= interval_start && v.step < interval_end)
-            .map(|(n, _)| n)
-            .collect();
-        // Stefcal iterations.
-        let mut g = vec![(1.0f64, 0.0f64); na];
-        for _ in 0..30 {
-            let mut num = vec![(0.0f64, 0.0f64); na];
-            let mut den = vec![0.0f64; na];
-            for &n in &idx {
-                let v = &vis[n];
-                let (mr, mi) = vm[n];
-                let (gi, gj) = (g[v.i], g[v.j]);
-                // g_i update: num += g_j * conj(Vm) * Vobs
-                let (ar, ai) = (gj.0 * mr + gj.1 * mi, gj.1 * mr - gj.0 * mi);
-                num[v.i].0 += ar * v.re - ai * v.im;
-                num[v.i].1 += ar * v.im + ai * v.re;
-                den[v.i] += (gj.0 * gj.0 + gj.1 * gj.1) * (mr * mr + mi * mi);
-                // g_j update: num += g_i * Vm * conj(Vobs)
-                let (br, bi) = (gi.0 * mr - gi.1 * mi, gi.0 * mi + gi.1 * mr);
-                num[v.j].0 += br * v.re + bi * v.im;
-                num[v.j].1 += bi * v.re - br * v.im;
-                den[v.j] += (gi.0 * gi.0 + gi.1 * gi.1) * (mr * mr + mi * mi);
-            }
-            for a in 0..na {
-                if den[a] > 1e-12 {
-                    g[a] = (num[a].0 / den[a], num[a].1 / den[a]);
-                }
-                if !amp_mode {
-                    let m = (g[a].0 * g[a].0 + g[a].1 * g[a].1).sqrt().max(1e-12);
-                    g[a] = (g[a].0 / m, g[a].1 / m);
-                }
-            }
-            // Fix the degenerate reference phase on antenna 0.
-            let (r0, i0) = g[0];
-            let m0 = (r0 * r0 + i0 * i0).sqrt().max(1e-12);
-            let (cr, ci) = (r0 / m0, -i0 / m0); // conj phase factor
-            for a in 0..na {
-                g[a] = (g[a].0 * cr - g[a].1 * ci, g[a].0 * ci + g[a].1 * cr);
-            }
-            if amp_mode {
-                // Fix degenerate overall amplitude scale.
-                let mean_log: f64 = g.iter()
-                    .map(|x| (x.0 * x.0 + x.1 * x.1).sqrt().max(1e-12).ln())
-                    .sum::<f64>() / na as f64;
-                let scale = (-mean_log).exp();
-                for a in 0..na { g[a] = (g[a].0 * scale, g[a].1 * scale); }
-            }
+    let mut intervals = Vec::new();
+    for pt in 0..dims.npt {
+        for start in (0..dims.steps).step_by(solint) {
+            let end = (start + solint).min(dims.steps);
+            let idx: Vec<usize> = ((pt * dims.steps + start) * dims.block()
+                ..(pt * dims.steps + end) * dims.block()).collect();
+            let g = solve_gains(stokes[0], &idx, &|n| vm[n], dims.na, amp_mode, true);
+            intervals.push((idx, g));
         }
-        // Apply: Vcorr = Vobs / (g_i conj(g_j)).
-        for &n in &idx {
-            let (gi, gj) = (g[vis[n].i], g[vis[n].j]);
-            let dr = gi.0 * gj.0 + gi.1 * gj.1;
-            let di = gi.1 * gj.0 - gi.0 * gj.1;
-            let dd = (dr * dr + di * di).max(1e-12);
-            let (re, im) = (vis[n].re, vis[n].im);
-            vis[n].re = (re * dr + im * di) / dd;
-            vis[n].im = (im * dr - re * di) / dd;
-        }
-        all_gains.extend(g.iter().cloned());
-        interval_start = interval_end;
     }
-    if all_gains.is_empty() { return (0.0, 0.0); }
-    let phase_rms = (all_gains.iter()
-        .map(|x| x.1.atan2(x.0).powi(2)).sum::<f64>() / all_gains.len() as f64)
+    for set in stokes {
+        for (idx, g) in &intervals { apply_gains(set, idx, g); }
+    }
+    let gains: Vec<(f64, f64)> = intervals.into_iter().flat_map(|(_, g)| g).collect();
+    let n = gains.len() as f64;
+    let phase_rms = (gains.iter().map(|x| x.1.atan2(x.0).powi(2)).sum::<f64>() / n)
         .sqrt().to_degrees();
-    let amp_rms = (all_gains.iter()
-        .map(|x| ((x.0 * x.0 + x.1 * x.1).sqrt() - 1.0).powi(2)).sum::<f64>()
-        / all_gains.len() as f64).sqrt() * 100.0;
+    let amp_rms = (gains.iter().map(|x| (x.0.hypot(x.1) - 1.0).powi(2)).sum::<f64>() / n)
+        .sqrt() * 100.0;
     (phase_rms, amp_rms)
 }
 
@@ -1205,6 +1328,12 @@ pub fn facet_index(x: f64, y: f64) -> usize {
     iy * 5 + ix
 }
 
+const NFACET: usize = 25;
+const NBLOCK: usize = 6;
+fn time_block(step: usize, steps: usize) -> usize {
+    (step * NBLOCK / steps.max(1)).min(NBLOCK - 1)
+}
+
 /// Facet calibration: estimate per-antenna ionospheric phases per
 /// facet from the data itself. Model = aggregated CLEAN components
 /// from an uncorrected first pass. For each facet, other facets'
@@ -1212,132 +1341,143 @@ pub fn facet_index(x: f64, y: f64) -> usize {
 /// visibilities, then antenna phases toward this facet are solved by
 /// iterative weighted phasor averaging (phase scaled to f0 via the
 /// dispersive 1/nu law). Two peeling rounds. Returns (estimates
-/// [facet][antenna], rms error vs true screen in degrees, using the
-/// step-averaged true phase per facet/antenna).
+/// [facet][time block][antenna], rms baseline-phase error vs the true
+/// screen in degrees, using the block-averaged true phase).
 fn estimate_facet_phases(
-    vis: &[Vis], components: &[(usize, usize, f64, f64, f64)],
-    dl: f64, theta_b: f64, aproj: &AProj, na: usize, steps: usize,
+    vis: &[Vis], components: &[CleanComp], dl: f64, theta_b: f64,
+    aproj: &AProj, truth: &AProj, dims: VisDims,
 ) -> (Vec<Vec<Vec<f64>>>, f64) {
-    // Aggregate model like self-calibration.
-    let mut agg: std::collections::BTreeMap<(usize, usize, i32, i32), f64> = Default::default();
-    for &(bx, by, flux, sigma, alpha_c) in components {
-        *agg.entry((bx, by, (sigma * 2.0).round() as i32,
-                    (alpha_c * 4.0).round() as i32)).or_insert(0.0) += flux;
-    }
-    let mut model: Vec<(f64, f64, f64, f64, f64)> = agg.into_iter()
-        .map(|((bx, by, sig2, alp4), f)| ((bx as f64 - M as f64 / 2.0) * dl,
-                              (by as f64 - M as f64 / 2.0) * dl, f,
-                              sig2 as f64 / 2.0 * dl, alp4 as f64 / 4.0))
-        .collect();
-    model.sort_by(|a, b| b.2.abs().partial_cmp(&a.2.abs()).unwrap());
-    model.truncate(300);
-    let nblocks = 6usize;
-    let mut est = vec![vec![vec![0.0; na]; nblocks]; 25];
+    let VisDims { na, steps, .. } = dims;
+    let mut est = vec![vec![vec![0.0; na]; NBLOCK]; NFACET];
+    let mut model = merge_components(components, dl, theta_b, 300);
     if model.is_empty() { return (est, 0.0); }
-    // Per-visibility per-facet model visibilities (no iono phase).
-    let vm_facet: Vec<Vec<(f64, f64)>> = vis.iter().map(|v| {
-        let mut per = vec![(0.0, 0.0); 25];
-        for &(x, y, f, sig, alp) in &model {
-            let damp = (-2.0 * PI * PI * sig * sig * (v.u * v.u + v.v * v.v)).exp();
-            let fk = f * (1.0 + v.x).powf(alp) * damp
-                * aproj.factor(v.i, v.j, v.step, v.pt, x, y, 1.0 + v.x);
-            let phz = -2.0 * PI * (v.u * x + v.v * y
-                + v.w * q_of_r((x * x + y * y).sqrt(), theta_b));
-            let e = &mut per[facet_index(x, y)];
-            e.0 += fk * phz.cos();
-            e.1 += fk * phz.sin();
-        }
-        per
-    }).collect();
+    let mut facet_flux = [0.0f64; NFACET];
+    for c in model.iter_mut() {
+        c.group = facet_index(c.pos.0, c.pos.1);
+        facet_flux[c.group] += c.flux.abs();
+    }
+    // Facets with negligible model flux are left at zero phase.
+    let active: Vec<usize> = (0..NFACET).filter(|&f| facet_flux[f] >= 0.02).collect();
+    let vm = predict(vis, dims, &model, NFACET, aproj, false);
     for _round in 0..2 {
-        for facet in 0..25 {
-            // Skip facets with negligible model flux.
-            let flux: f64 = model.iter()
-                .filter(|c| facet_index(c.0, c.1) == facet)
-                .map(|c| c.2.abs()).sum();
-            if flux < 0.02 { continue; }
-            // Peeled residual + facet model per visibility.
-            let resid: Vec<(f64, f64, f64, f64)> = vis.iter().enumerate().map(|(n, v)| {
+        for &facet in &active {
+            // Peeled residual against the facet model, per time block:
+            // (i, j, |Vm|^2 exp(i delta)) with delta = phi_j - phi_i at f0.
+            let mut eqs: Vec<Vec<(usize, usize, f64, f64)>> = vec![Vec::new(); NBLOCK];
+            for (n, v) in vis.iter().enumerate() {
+                let (mr, mi) = vm[n * NFACET + facet];
+                let w = mr * mr + mi * mi;
+                if v.flagged || w < 1e-9 { continue; }
+                let blk = time_block(v.step, steps);
                 let (mut re, mut im) = (v.re, v.im);
-                for f2 in 0..25 {
-                    if f2 == facet { continue; }
-                    let (mr, mi) = vm_facet[n][f2];
-                    if mr == 0.0 && mi == 0.0 { continue; }
-                    let blk = (v.step * nblocks / steps.max(1)).min(nblocks - 1);
-                    let dphi = (est[f2][blk][v.j] - est[f2][blk][v.i]) / (1.0 + v.x);
-                    let (c, s) = (dphi.cos(), dphi.sin());
-                    re -= mr * c - mi * s;
-                    im -= mr * s + mi * c;
+                for (f2, ests) in est.iter().enumerate() {
+                    let (pr, pi) = vm[n * NFACET + f2];
+                    if f2 == facet || (pr == 0.0 && pi == 0.0) { continue; }
+                    let dphi = (ests[blk][v.j] - ests[blk][v.i]) / (1.0 + v.x);
+                    let (s, c) = dphi.sin_cos();
+                    re -= pr * c - pi * s;
+                    im -= pr * s + pi * c;
                 }
-                let (mr, mi) = vm_facet[n][facet];
-                (re, im, mr, mi)
-            }).collect();
-            // Iterative phasor averaging per time block (screen drifts).
-            for blk in 0..nblocks {
-            let mut phi = est[facet][blk].clone();
-            for _ in 0..25 {
-                let mut sums = vec![(0.0f64, 0.0f64); na];
-                for (n, v) in vis.iter().enumerate() {
-                    if (v.step * nblocks / steps.max(1)).min(nblocks - 1) != blk { continue; }
-                    let (re, im, mr, mi) = resid[n];
-                    let w = mr * mr + mi * mi;
-                    if w < 1e-9 || v.flagged { continue; }
-                    // delta = arg(Vresid / Vmodel) = (phi_j-phi_i)/fac
-                    let dr = re * mr + im * mi;
-                    let di = im * mr - re * mi;
-                    let delta = di.atan2(dr) * (1.0 + v.x);
-                    // Antenna i: phi_i = phi_j - delta; j: phi_j = phi_i + delta.
-                    let ai_ang = phi[v.j] - delta;
-                    sums[v.i].0 += w * ai_ang.cos();
-                    sums[v.i].1 += w * ai_ang.sin();
-                    let aj_ang = phi[v.i] + delta;
-                    sums[v.j].0 += w * aj_ang.cos();
-                    sums[v.j].1 += w * aj_ang.sin();
-                }
-                for a in 0..na {
-                    if sums[a].0 != 0.0 || sums[a].1 != 0.0 {
-                        phi[a] = sums[a].1.atan2(sums[a].0);
+                let delta = (im * mr - re * mi).atan2(re * mr + im * mi) * (1.0 + v.x);
+                let (s, c) = delta.sin_cos();
+                eqs[blk].push((v.i, v.j, w * c, w * s));
+            }
+            for (blk, eq) in eqs.iter().enumerate() {
+                let mut g: Vec<(f64, f64)> = est[facet][blk].iter()
+                    .map(|p| (p.cos(), p.sin())).collect();
+                for _ in 0..25 {
+                    let mut sums = vec![(0.0f64, 0.0f64); na];
+                    for &(i, j, c, s) in eq {
+                        // phi_i = phi_j - delta,  phi_j = phi_i + delta
+                        sums[i].0 += g[j].0 * c + g[j].1 * s;
+                        sums[i].1 += g[j].1 * c - g[j].0 * s;
+                        sums[j].0 += g[i].0 * c - g[i].1 * s;
+                        sums[j].1 += g[i].1 * c + g[i].0 * s;
+                    }
+                    for (x, s) in g.iter_mut().zip(&sums) {
+                        let m = s.0.hypot(s.1);
+                        if m > 0.0 { *x = (s.0 / m, s.1 / m); }
                     }
                 }
-                // Reference: mean phase zero (degenerate overall phase).
-                let mean = phi.iter().sum::<f64>() / na as f64;
-                for p in phi.iter_mut() { *p -= mean; }
-            }
-            est[facet][blk] = phi;
+                // Reference: circular mean phase zero (degenerate).
+                let (cs, ss) = g.iter().fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1));
+                for (p, x) in est[facet][blk].iter_mut().zip(&g) {
+                    *p = (x.1 * cs - x.0 * ss).atan2(x.0 * cs + x.1 * ss);
+                }
             }
         }
     }
-    // Error vs step-averaged true screen, per facet with flux.
+    // Error vs block-averaged true screen, per facet with flux.
     let (mut se, mut cnt) = (0.0, 0usize);
-    for facet in 0..25 {
-        let flux: f64 = model.iter()
-            .filter(|c| facet_index(c.0, c.1) == facet)
-            .map(|c| c.2.abs()).sum();
-        if flux < 0.02 { continue; }
+    for &facet in &active {
         let cx = -10.0 + 5.0 * (facet % 5) as f64;
         let cy = -10.0 + 5.0 * (facet / 5) as f64;
-        for blk in 0..nblocks {
-        let st0 = blk * steps.max(1) / nblocks;
-        let st1 = ((blk + 1) * steps.max(1) / nblocks).max(st0 + 1);
-        let mut true_phi: Vec<f64> = (0..na).map(|a| {
-            (st0..st1).map(|st| aproj.iono_phase(a, st, cx, cy, 1.0))
-                .sum::<f64>() / (st1 - st0) as f64
-        }).collect();
-        let mean = true_phi.iter().sum::<f64>() / na as f64;
-        for p in true_phi.iter_mut() { *p -= mean; }
-        // Baseline-difference error (wrap- and reference-safe).
-        for a in 0..na { for b in (a + 1)..na {
-            let mut d = (est[facet][blk][b] - est[facet][blk][a])
-                - (true_phi[b] - true_phi[a]);
-            while d > PI { d -= 2.0 * PI; }
-            while d < -PI { d += 2.0 * PI; }
-            se += d * d;
-            cnt += 1;
-        } }
+        for blk in 0..NBLOCK {
+            let in_blk: Vec<usize> = (0..steps).filter(|&s| time_block(s, steps) == blk).collect();
+            if in_blk.is_empty() { continue; }
+            let true_phi: Vec<f64> = (0..na).map(|a| in_blk.iter()
+                .map(|&st| truth.iono_phase(a, st, cx, cy)).sum::<f64>()
+                / in_blk.len() as f64).collect();
+            // Baseline-difference error (wrap- and reference-safe).
+            for a in 0..na {
+                for b in a + 1..na {
+                    let d = wrap_phase((est[facet][blk][b] - est[facet][blk][a])
+                        - (true_phi[b] - true_phi[a]));
+                    se += d * d;
+                    cnt += 1;
+                }
+            }
         }
     }
     let err_deg = if cnt > 0 { (se / cnt as f64).sqrt().to_degrees() } else { 0.0 };
     (est, err_deg)
+}
+
+/// Wrap a phase to [-pi, pi].
+fn wrap_phase(d: f64) -> f64 {
+    d - 2.0 * PI * (d / (2.0 * PI)).round()
+}
+
+fn median(mut a: Vec<f64>) -> f64 {
+    if a.is_empty() { return 0.0; }
+    a.sort_by(f64::total_cmp);
+    a[a.len() / 2]
+}
+
+/// RFI flagger (AOFlagger-lite). Strategy 1: whole-channel flag, a
+/// narrowband transmitter raises its channel's median amplitude far above
+/// the rest. Strategy 2: whole-step flag, impulsive bursts raise a time
+/// step's median. Strategy 3: per-channel MAD sigma clip, two passes.
+/// Returns the flagged fraction.
+fn flag_rfi(vis: &mut [Vis], dims: VisDims, thresh: f64) -> f64 {
+    let amp = |v: &Vis| v.re.hypot(v.im);
+    let outliers = |med: &[f64]| -> Vec<bool> {
+        let m = median(med.to_vec());
+        let mad = median(med.iter().map(|x| (x - m).abs()).collect()).max(0.02 * m);
+        med.iter().map(|x| *x > m + thresh * 1.4826 * mad).collect()
+    };
+    let chan_med: Vec<f64> = (0..dims.nchan).map(|ch| median(
+        vis.iter().filter(|v| v.chan == ch).map(amp).collect())).collect();
+    let bad = outliers(&chan_med);
+    for v in vis.iter_mut() { v.flagged |= bad[v.chan]; }
+    let step_med: Vec<f64> = (0..dims.steps).map(|st| median(
+        vis.iter().filter(|v| v.step == st && !v.flagged).map(amp).collect())).collect();
+    let bad = outliers(&step_med);
+    for v in vis.iter_mut() { v.flagged |= bad[v.step]; }
+    for _pass in 0..2 {
+        for ch in 0..dims.nchan {
+            let amps: Vec<f64> = vis.iter()
+                .filter(|v| v.chan == ch && !v.flagged).map(amp).collect();
+            if amps.len() < 16 { continue; }
+            let med = median(amps.clone());
+            let mad = median(amps.iter().map(|a| (a - med).abs()).collect()).max(1e-6);
+            let cut = med + thresh * 1.4826 * mad;
+            for v in vis.iter_mut() {
+                if v.chan == ch && v.re.hypot(v.im) > cut { v.flagged = true; }
+            }
+        }
+    }
+    vis.iter().filter(|v| v.flagged).count() as f64 / vis.len().max(1) as f64
 }
 
 pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
@@ -1366,16 +1506,15 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     let theta_arcsec = theta_rad * 206_265.0;
     // Primary beam FWHM in synthesized beams: (lambda/D) / (lambda/Bmax).
     let pb_beams = if inp.pb_beams > 0.5 { inp.pb_beams } else { bmax_m / dish };
+    let dl = inp.dl_beams.clamp(0.05, 0.8);
     // Wide-field scenario: field_deg sets the synthesized beam size in
     // radians (image width / beams across), making the w-term phase
     // w*(sqrt(1-l^2-m^2)-1) significant. 0 = physical theta (negligible).
-    let dl0 = inp.dl_beams.clamp(0.05, 0.8);
     let theta_b = if inp.field_deg > 0.1 {
-        inp.field_deg.to_radians() / (N as f64 * dl0)
+        inp.field_deg.to_radians() / (N as f64 * dl)
     } else {
         theta_rad
     };
-    let comps = sky_components(inp.sky, inp.sep_beams);
     // Mosaic pointing centres (1x1 = single pointing at phase centre).
     let side = inp.mosaic_side.round().clamp(1.0, 5.0) as usize;
     let spacing = inp.mosaic_spacing.clamp(0.1, 1.5) * pb_beams;
@@ -1385,23 +1524,6 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
              (iy as f64 - (side - 1) as f64 / 2.0) * spacing)
         })
     }).collect();
-    let sens = |x: f64, y: f64| -> f64 {
-        centers.iter().map(|&(cx, cy)| {
-            let d2 = (x - cx).powi(2) + (y - cy).powi(2);
-            (-8.0 * (2.0f64).ln() * d2 / pb_beams.powi(2)).exp()
-        }).sum::<f64>().sqrt()
-    };
-    // Effective (mosaic-sensitivity attenuated) components.
-    let eff: Vec<SkyComp> = comps
-        .iter()
-        .map(|&(x, y, f, s, a, pf, chi, rm, vf)| {
-            (x, y, f * sens(x, y), s, a, pf, chi, rm, vf)
-        })
-        .collect();
-    let true_flux: f64 = eff.iter().map(|c| c.2).sum();
-    let alpha_true = if true_flux > 0.0 {
-        eff.iter().map(|c| c.2 * c.4).sum::<f64>() / true_flux
-    } else { 0.0 };
 
     // Time steps.
     let hours = inp.hours.clamp(0.0, 12.0);
@@ -1410,11 +1532,12 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     } else {
         ((hours * 6.0).round() as usize).clamp(5, 49)
     };
-    let t_step = if hours < 0.05 {
-        60.0
-    } else {
-        hours * 3600.0 / steps as f64
+    let t_step = if hours < 0.05 { 60.0 } else { hours * 3600.0 / steps as f64 };
+    let hour_angle = |step: usize| if steps == 1 { 0.0 } else {
+        (-hours / 2.0 + hours * step as f64 / (steps - 1) as f64) * 15.0f64.to_radians()
     };
+    // Radiometer equation: noise on the real and on the imaginary part of
+    // one full-band visibility.
     let sigma_vis = inp.sefd_jy / (2.0 * inp.bw_mhz.max(0.1) * 1e6 * t_step).sqrt();
     // Frequency channels for multi-frequency synthesis: uv scales with
     // frequency (bandwidth synthesis fills the uv plane radially) and
@@ -1426,8 +1549,10 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     } else {
         (0..nchan).map(|k| 1.0 - bw_frac / 2.0 + bw_frac * k as f64 / (nchan - 1) as f64).collect()
     };
-    let npt = centers.len() as f64;
-    let sigma_chan = sigma_vis * (nchan as f64).sqrt() * npt.sqrt();
+    let npt = centers.len();
+    // Per channel; the total time is split between mosaic pointings.
+    let sigma_chan = sigma_vis * (nchan as f64 * npt as f64).sqrt();
+    let dims = VisDims { na, npt, steps, nchan };
 
     // Direction-dependent primary beam: per-antenna pointing offsets
     // (separate RNG so default noise sequence is unchanged), rotating
@@ -1438,10 +1563,7 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
         let offsets: Vec<(f64, f64)> = (0..na)
             .map(|_| (sig * prng.gauss(), sig * prng.gauss())).collect();
         let q_ang: Vec<f64> = (0..steps).map(|step| {
-            let ha = if steps == 1 { 0.0 } else {
-                (-hours / 2.0 + hours * step as f64 / (steps - 1) as f64)
-                    * 15.0f64.to_radians()
-            };
+            let ha = hour_angle(step);
             ha.sin().atan2(lat.tan() * dec.cos() - dec.sin() * ha.cos())
         }).collect();
         // Kolmogorov screen modes: amplitude ~ k^-11/6 (phase PSD
@@ -1459,12 +1581,23 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
         }
         let norm = var.sqrt();
         for m in modes.iter_mut() { m.2 /= norm; }
-        AProj { offsets, q_ang, pb: pb_beams, centers: centers.clone(),
+        AProj { offsets, q_ang, pb: pb_beams, centers,
                 iono_modes: modes, ant_pos: antennas.clone(),
                 iono_rms: inp.iono_deg.max(0.0).to_radians(),
-                iono_est: None, iono_est_steps: 1 }
+                iono_est: None, iono_est_steps: 1, wideband: true }
     };
-    // Collect visibilities in beam units, with antenna/time identity.
+    // Effective (mosaic-sensitivity attenuated) components.
+    let comps = sky_components(inp.sky, inp.sep_beams);
+    let eff: Vec<SkyComp> = comps.iter()
+        .map(|&(x, y, f, s, a, pf, chi, rm, vf)| {
+            (x, y, f * aproj.sensitivity(x, y, 1.0), s, a, pf, chi, rm, vf)
+        })
+        .collect();
+    let true_flux: f64 = eff.iter().map(|c| c.2).sum();
+    let alpha_true = if true_flux > 0.0 {
+        eff.iter().map(|c| c.2 * c.4).sum::<f64>() / true_flux
+    } else { 0.0 };
+
     // Bandpass: per-antenna ripple + delay (seeded, separate RNG).
     let mut brng = Rng::new(4242);
     let bp_delay: Vec<f64> = (0..na).map(|_| inp.delay_ns * brng.gauss()).collect();
@@ -1480,107 +1613,96 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     };
     let phase_sig = inp.phase_err_deg.to_radians();
     let amp_sig = inp.amp_err_pct / 100.0;
-    let mut vis: Vec<Vis> = Vec::new();
-    // Stokes Q/U/V visibilities, parallel to `vis`.
-    let mut vis_q: Vec<Vis> = Vec::new();
-    let mut vis_u: Vec<Vis> = Vec::new();
-    let mut vis_v: Vec<Vis> = Vec::new();
+
+    // Visibilities. Every phase (fringe, w-term, screen) and beam factor is
+    // antenna-based, V_ij = sum_k S_k E_jk conj(E_ik), so trigonometry is
+    // per antenna; only the source-size taper is per baseline.
+    let nc = eff.len();
+    let nvis = npt * steps * dims.block();
+    // Channel spectra: I flux, Q, U, V per component.
+    let spectra: Vec<[f64; 4]> = chan_fac.iter().flat_map(|&fac| {
+        let lam2 = (lambda / fac).powi(2);
+        comps.iter().map(move |&(_, _, f, _, a, pf, chi0, rm_c, vf)| {
+            let s = f * fac.powf(a);
+            // EVPA rotates with lambda^2 (Faraday).
+            let chi = chi0.to_radians() + (rm_c + inp.rm_global) * lam2;
+            let p = (pf * inp.pol_scale).clamp(0.0, 1.0) * s;
+            [s, p * (2.0 * chi).cos(), p * (2.0 * chi).sin(), vf * s]
+        })
+    }).collect();
+    let leak = inp.leakage_pct / 100.0;
+    let mut sets: [Vec<Vis>; 4] = std::array::from_fn(|_| Vec::with_capacity(nvis));
     let mut umax = 0.0f64;
-    for pt in 0..centers.len() {
-    for step in 0..steps {
-        let ha = if steps == 1 {
-            0.0
-        } else {
-            (-hours / 2.0 + hours * step as f64 / (steps - 1) as f64) * 15.0f64.to_radians()
-        };
-        let ph: Vec<f64> = (0..na).map(|_| phase_sig * rng.gauss()).collect();
-        let am: Vec<f64> = (0..na).map(|_| 1.0 + amp_sig * rng.gauss()).collect();
-        for i in 0..na {
-            for j in i + 1..na {
-                let be = antennas[j].0 - antennas[i].0;
-                let bn = antennas[j].1 - antennas[i].1;
-                let (u0, v0, w0) = uvw(be, bn, ha, dec, lat);
-                // Antenna-based errors shared across channels (bandpass
-                // assumed calibrated); thermal noise per channel.
-                let dphi = ph[j] - ph[i];
-                let gain = am[i] * am[j];
-                let (c, sn) = (dphi.cos(), dphi.sin());
+    let mut field = vec![(0.0f64, 0.0f64); nchan * na * nc];
+    let mut volt = vec![1.0f64; na];
+    for pt in 0..npt {
+        for step in 0..steps {
+            let ha = hour_angle(step);
+            let ph: Vec<f64> = (0..na).map(|_| phase_sig * rng.gauss()).collect();
+            let am: Vec<f64> = (0..na).map(|_| 1.0 + amp_sig * rng.gauss()).collect();
+            let ant_uvw: Vec<(f64, f64, f64)> = antennas.iter()
+                .map(|&(e, n)| uvw(e, n, ha, dec, lat)).collect();
+            for (k, &(x, y, ..)) in eff.iter().enumerate() {
+                let q = q_of_r(x.hypot(y), theta_b);
+                let iono: Vec<f64> = (0..na).map(|a| aproj.iono_phase(a, step, x, y)).collect();
                 for (chan, &fac) in chan_fac.iter().enumerate() {
-                    let (u, v) = (u0 * fac, v0 * fac);
-                    umax = umax.max((u * u + v * v).sqrt());
-                    let (mut re, mut im) = (0.0, 0.0);
-                    let (mut qre, mut qim, mut ure, mut uim, mut vre, mut vim)
-                        = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-                    let lam2 = (lambda / fac).powi(2);
-                    for &(x, y, f, s_, a, pf, chi0, rm_c, vf) in &eff {
-                        let damp = if s_ > 0.0 {
-                            (-2.0 * PI * PI * s_ * s_ * (u * u + v * v)).exp()
-                        } else {
-                            1.0
-                        };
-                        // Spectral index + per-antenna primary beams:
-                        // fk = true flux * A_i A_j (eff flux f is already
-                        // attenuated by the mean PB at f0, so divide it out).
-                        let att0 = aproj.sensitivity(x, y, 1.0);
-                        let fk = f / att0 * fac.powf(a) * damp
-                            * aproj.voltage(i, step, pt, x, y, fac)
-                            * aproj.voltage(j, step, pt, x, y, fac);
-                        let phz = -2.0 * PI * (u * x + v * y
-                            + w0 * fac * q_of_r((x * x + y * y).sqrt(), theta_b))
-                            + aproj.iono_phase(j, step, x, y, fac)
-                            - aproj.iono_phase(i, step, x, y, fac);
-                        let (cp, sp) = (phz.cos(), phz.sin());
-                        re += fk * cp;
-                        im += fk * sp;
-                        // Stokes Q/U: EVPA rotates with lambda^2 (Faraday).
-                        let chi = chi0.to_radians()
-                            + (rm_c + inp.rm_global) * lam2;
-                        let pamp = (pf * inp.pol_scale).clamp(0.0, 1.0) * fk;
-                        let qk = pamp * (2.0 * chi).cos();
-                        let uk = pamp * (2.0 * chi).sin();
-                        qre += qk * cp; qim += qk * sp;
-                        ure += uk * cp; uim += uk * sp;
-                        vre += vf * fk * cp; vim += vf * fk * sp;
+                    aproj.voltages(step, pt, x, y, fac, &mut volt);
+                    for (a, &(u, v, w)) in ant_uvw.iter().enumerate() {
+                        let phz = -2.0 * PI * fac * (u * x + v * y + w * q) + iono[a] / fac;
+                        field[(chan * na + a) * nc + k] = (volt[a] * phz.cos(), volt[a] * phz.sin());
                     }
-                    // Instrumental leakage I -> Q/U (D-term, phase 40 deg).
-                    let leak = inp.leakage_pct / 100.0;
-                    qre += leak * 0.766 * re; qim += leak * 0.766 * im;
-                    ure += leak * 0.643 * re; uim += leak * 0.643 * im;
-                    let (bai, bpi) = bp_gain(i, fac);
-                    let (baj, bpj) = bp_gain(j, fac);
-                    let g2 = gain * bai * baj;
-                    let dphi2 = dphi + bpj - bpi;
-                    let (c2, sn2) = (dphi2.cos(), dphi2.sin());
-                    let _ = (c, sn);
-                    let obs = |tre: f64, tim: f64, rng: &mut Rng| {
-                        (g2 * (tre * c2 - tim * sn2)
-                            + sigma_chan / (2.0f64).sqrt() * rng.gauss(),
-                         g2 * (tre * sn2 + tim * c2)
-                            + sigma_chan / (2.0f64).sqrt() * rng.gauss())
-                    };
-                    let (re2, im2) = obs(re, im, &mut rng);
-                    let (q2, qi2) = obs(qre, qim, &mut rng);
-                    let (u2, ui2) = obs(ure, uim, &mut rng);
-                    let (v2, vi2) = obs(vre, vim, &mut rng);
-                    vis.push(Vis { u, v, re: re2, im: im2, tre: re, tim: im,
-                                   i, j, step, pt, x: fac - 1.0, w: w0 * fac, chan, flagged: false });
-                    vis_q.push(Vis { u, v, re: q2, im: qi2, tre: qre, tim: qim,
-                                     i, j, step, pt, x: fac - 1.0, w: w0 * fac, chan, flagged: false });
-                    vis_u.push(Vis { u, v, re: u2, im: ui2, tre: ure, tim: uim,
-                                     i, j, step, pt, x: fac - 1.0, w: w0 * fac, chan, flagged: false });
-                    vis_v.push(Vis { u, v, re: v2, im: vi2, tre: vre, tim: vim,
-                                     i, j, step, pt, x: fac - 1.0, w: w0 * fac, chan, flagged: false });
+                }
+            }
+            for i in 0..na {
+                for j in i + 1..na {
+                    let (u0, v0, w0) = (ant_uvw[j].0 - ant_uvw[i].0,
+                                        ant_uvw[j].1 - ant_uvw[i].1,
+                                        ant_uvw[j].2 - ant_uvw[i].2);
+                    for (chan, &fac) in chan_fac.iter().enumerate() {
+                        let (u, v) = (u0 * fac, v0 * fac);
+                        let r2 = u * u + v * v;
+                        umax = umax.max(r2);
+                        let ei = &field[(chan * na + i) * nc..][..nc];
+                        let ej = &field[(chan * na + j) * nc..][..nc];
+                        let mut st = [(0.0f64, 0.0f64); 4];
+                        for k in 0..nc {
+                            let s_ = eff[k].3;
+                            let damp = if s_ > 0.0 { (-2.0 * PI * PI * s_ * s_ * r2).exp() } else { 1.0 };
+                            let re = damp * (ej[k].0 * ei[k].0 + ej[k].1 * ei[k].1);
+                            let im = damp * (ej[k].1 * ei[k].0 - ej[k].0 * ei[k].1);
+                            for (acc, f) in st.iter_mut().zip(&spectra[chan * nc + k]) {
+                                acc.0 += f * re;
+                                acc.1 += f * im;
+                            }
+                        }
+                        // Instrumental leakage I -> Q/U (D-term, phase 40 deg).
+                        let (ire, iim) = st[0];
+                        for (s, d) in [(1, 0.766), (2, 0.643)] {
+                            st[s].0 += leak * d * ire;
+                            st[s].1 += leak * d * iim;
+                        }
+                        let (bai, bpi) = bp_gain(i, fac);
+                        let (baj, bpj) = bp_gain(j, fac);
+                        let g = am[i] * am[j] * bai * baj;
+                        let (sn, c) = (ph[j] - ph[i] + bpj - bpi).sin_cos();
+                        for (set, &(tre, tim)) in sets.iter_mut().zip(&st) {
+                            let re = g * (tre * c - tim * sn) + sigma_chan * rng.gauss();
+                            let im = g * (tre * sn + tim * c) + sigma_chan * rng.gauss();
+                            set.push(Vis { u, v, re, im, tre, tim, i, j, step,
+                                           x: fac - 1.0, w: w0 * fac, chan, flagged: false });
+                        }
+                    }
                 }
             }
         }
     }
-    }
+    let umax = umax.sqrt();
+    let [mut vis, mut vis_q, mut vis_u, mut vis_v] = sets;
     // ---- RFI injection + flagging game ----
-    // Narrowband transmitter in one channel (terrestrial direction,
-    // fringe phase across baselines) + broadband impulsive bursts on
-    // some time steps. Flagger: per-channel median/MAD sigma clip on
-    // amplitudes, two passes (AOFlagger-lite). Flagged visibilities
-    // are excluded from imaging/self-cal/facet solves.
+    // Narrowband transmitter in one channel (terrestrial direction, fringe
+    // phase across baselines) + broadband impulsive bursts on some time
+    // steps. Stokes I only. Flagged visibilities are excluded from
+    // imaging/self-cal/facet solves.
     let mut flagged_frac = 0.0;
     if inp.rfi_level > 0.0 {
         let rfi_chan = if nchan > 1 { nchan / 3 } else { 0 };
@@ -1599,164 +1721,51 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
             }
         }
         if inp.rfi_flag > 0.5 {
-            let thresh = inp.rfi_thresh.clamp(2.0, 20.0);
-            // Strategy 1: whole-channel flag — a narrowband transmitter
-            // raises its channel's median amplitude far above the rest.
-            // Strategy 2: whole-step flag — impulsive bursts raise a
-            // time step's median. Strategy 3: per-channel sigma clip.
-            let median = |mut a: Vec<f64>| -> f64 {
-                if a.is_empty() { return 0.0; }
-                a.sort_by(|x, y| x.partial_cmp(y).unwrap());
-                a[a.len() / 2]
-            };
-            let amp = |v: &Vis| (v.re * v.re + v.im * v.im).sqrt();
-            let chan_med: Vec<f64> = (0..nchan).map(|ch| median(
-                vis.iter().filter(|v| v.chan == ch).map(|v| amp(v)).collect()
-            )).collect();
-            let med_all = median(chan_med.clone());
-            let mad_all = median(chan_med.iter()
-                .map(|m| (m - med_all).abs()).collect()).max(0.02 * med_all);
-            for ch in 0..nchan {
-                if chan_med[ch] > med_all + thresh * 1.4826 * mad_all {
-                    for v in vis.iter_mut() {
-                        if v.chan == ch { v.flagged = true; }
-                    }
-                }
-            }
-            let step_med: Vec<f64> = (0..steps).map(|st| median(
-                vis.iter().filter(|v| v.step == st && !v.flagged)
-                    .map(|v| amp(v)).collect()
-            )).collect();
-            let med_s = median(step_med.clone());
-            let mad_s = median(step_med.iter()
-                .map(|m| (m - med_s).abs()).collect()).max(0.02 * med_s);
-            for st in 0..steps {
-                if step_med[st] > med_s + thresh * 1.4826 * mad_s {
-                    for v in vis.iter_mut() {
-                        if v.step == st { v.flagged = true; }
-                    }
-                }
-            }
-            for _pass in 0..2 {
-                for ch in 0..nchan {
-                    let mut amps: Vec<f64> = vis.iter()
-                        .filter(|v| v.chan == ch && !v.flagged)
-                        .map(|v| (v.re * v.re + v.im * v.im).sqrt())
-                        .collect();
-                    if amps.len() < 16 { continue; }
-                    amps.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                    let med = amps[amps.len() / 2];
-                    let mut dev: Vec<f64> = amps.iter()
-                        .map(|a| (a - med).abs()).collect();
-                    dev.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                    let mad = dev[dev.len() / 2].max(1e-6);
-                    let cut = med + thresh * 1.4826 * mad;
-                    for v in vis.iter_mut() {
-                        if v.chan == ch
-                            && (v.re * v.re + v.im * v.im).sqrt() > cut {
-                            v.flagged = true;
-                        }
-                    }
-                }
-            }
-            flagged_frac = vis.iter().filter(|v| v.flagged).count() as f64
-                / vis.len().max(1) as f64;
+            flagged_frac = flag_rfi(&mut vis, dims, inp.rfi_thresh.clamp(2.0, 20.0));
         }
     }
     // Bandpass+delay calibration: per-channel antenna gains solved
     // against the true model (idealized calibrator scan), divided out.
     let mut bp_resid_deg = 0.0;
     if inp.bp_cal > 0.5 && (inp.bp_pct > 0.0 || inp.delay_ns > 0.0) {
-        for chan in 0..nchan {
-            let mut g: Vec<(f64,f64)> = vec![(1.0,0.0); na];
-            for _ in 0..30 {
-                for ant in 0..na {
-                    let (mut nr, mut ni, mut den) = (0.0, 0.0, 0.0);
-                    for v in vis.iter().filter(|v| v.chan==chan && !v.flagged
-                        && (v.i==ant || v.j==ant)) {
-                        // Vobs = g_i conj(g_j) Vtrue
-                        let (other, flip) = if v.i==ant { (v.j,false) } else { (v.i,true) };
-                        let (gr, gi) = g[other];
-                        // model with other gain: flip? conj(g_other)*Vt : g_other*Vt then conj handled
-                        let (mr, mi) = if flip {
-                            // Vobs = g_other conj(g_ant) Vt -> conj(Vobs)=conj(g_other) g_ant conj(Vt)
-                            (gr*v.tre + gi*v.tim, gr*v.tim - gi*v.tre) // conj(g)*Vt? placeholder replaced below
-                        } else {
-                            (gr*v.tre + gi*v.tim, -gr*v.tim + gi*v.tre)
-                        };
-                        let _ = (mr, mi);
-                        // Direct: target t = Vobs / (other factor), solve g_ant
-                        // i==ant: Vobs = g_ant * conj(g_j) Vt => g_ant = Vobs/(conj(g_j)Vt)
-                        // j==ant: Vobs = g_i * conj(g_ant) Vt => conj(g_ant)=Vobs/(g_i Vt)
-                        let (dr, di) = if flip {
-                            (gr*v.tre - gi*v.tim, gr*v.tim + gi*v.tre) // g_i*Vt
-                        } else {
-                            (gr*v.tre + gi*v.tim, gr*v.tim - gi*v.tre) // conj(g_j)*Vt
-                        };
-                        let dd = dr*dr + di*di;
-                        if dd < 1e-12 { continue; }
-                        let (tr, ti) = ((v.re*dr + v.im*di)/dd, (v.im*dr - v.re*di)/dd);
-                        let w = dd;
-                        if flip { nr += tr*w; ni += -ti*w; } else { nr += tr*w; ni += ti*w; }
-                        den += w;
-                    }
-                    if den > 0.0 { g[ant] = (nr/den, ni/den); }
-                }
-            }
-            // residual phase vs true bp gain
-            let fac = chan_fac[chan];
-            let mut ds: Vec<f64> = Vec::new();
-            for ant in 0..na {
-                let (_, ph) = bp_gain(ant, fac);
-                let est = (-g[ant].1).atan2(g[ant].0);
-                let mut d = est - ph;
-                while d > PI { d -= 2.0*PI; }
-                while d < -PI { d += 2.0*PI; }
-                ds.push(d);
-            }
-            // reference phase per channel is arbitrary: remove circular mean
-            let (ms, mc) = ds.iter().fold((0.0,0.0), |(a,b),d| (a+d.sin(), b+d.cos()));
+        for (chan, &fac) in chan_fac.iter().enumerate() {
+            let idx: Vec<usize> = (chan..nvis).step_by(nchan).collect();
+            let g = solve_gains(&vis, &idx, &|n| (vis[n].tre, vis[n].tim), na, true, false);
+            // Phase error vs the true bandpass (g = conj of the applied
+            // phase), up to the arbitrary per-channel reference phase.
+            let ds: Vec<f64> = g.iter().enumerate()
+                .map(|(a, x)| (-x.1).atan2(x.0) - bp_gain(a, fac).1).collect();
+            let (ms, mc) = ds.iter().fold((0.0, 0.0), |(a, b), d| (a + d.sin(), b + d.cos()));
             let mean = ms.atan2(mc);
-            let mut acc = 0.0;
-            for d in &ds {
-                let mut dd = d - mean;
-                while dd > PI { dd -= 2.0*PI; }
-                while dd < -PI { dd += 2.0*PI; }
-                acc += dd*dd;
-            }
-            bp_resid_deg += (acc/na as f64).sqrt().to_degrees();
+            bp_resid_deg += (ds.iter().map(|d| wrap_phase(d - mean).powi(2)).sum::<f64>()
+                / na as f64).sqrt().to_degrees() / nchan as f64;
             for set in [&mut vis, &mut vis_q, &mut vis_u, &mut vis_v] {
-                for v in set.iter_mut().filter(|v| v.chan==chan) {
-                    let (gr, gi) = g[v.i];
-                    let (hr, hi) = g[v.j];
-                    // divide by g_i conj(g_j)
-                    let (dr, di) = (gr*hr + gi*hi, gi*hr - gr*hi);
-                    let dd = dr*dr + di*di;
-                    if dd > 1e-12 {
-                        let (r, im) = (v.re, v.im);
-                        v.re = (r*dr + im*di)/dd;
-                        v.im = (im*dr - r*di)/dd;
-                    }
-                }
+                apply_gains(set, &idx, &g);
             }
         }
-        bp_resid_deg /= nchan.max(1) as f64;
     }
-    let nvis = vis.len();
 
     // Image, then optionally self-calibrate: model from CLEAN components,
     // solve antenna gains, correct, re-image. Closure quantities are
     // measured before and after — they must not change (gains cancel).
-    let dl = inp.dl_beams.clamp(0.05, 0.8);
     let du = 1.0 / (M as f64 * dl);
-    let sigma_img = sigma_vis * npt.sqrt() / ((nvis / nchan).max(1) as f64).sqrt();
-    let (closure_phase, closure_amp, n_closure) = closure_stats(&vis, na, steps, nchan);
-    let facet_mode = inp.iono_correct > 1.5 && inp.iono_deg > 0.5;
-    let mut aproj_img = aproj.clone();
+    let (closure_phase, closure_amp, n_closure) = closure_stats(&vis, dims);
+    // What the imager is told about direction-dependent effects. Each
+    // correction must be asked for: pointing offsets only with A-projection,
+    // the true screen only with known-screen correction.
+    let screen_on = inp.iono_correct > 0.5 && inp.iono_deg > 0.5;
+    let facet_mode = inp.iono_correct > 1.5 && screen_on;
+    let mut ap_img = aproj.clone();
+    if inp.a_correct < 0.5 { ap_img.offsets = vec![(0.0, 0.0); na]; }
+    if !screen_on || facet_mode { ap_img.iono_rms = 0.0; }
+    let dd_imaging = inp.a_correct > 0.5 || npt > 1 || screen_on;
+    ap_img.wideband = dd_imaging && !facet_mode;
+    let image = |set: &[Vis], opts: &RadioInput, ap: &AProj| {
+        image_and_clean(set, dims, opts, dl, sigma_chan, theta_b,
+                        if ap.wideband { Some(ap) } else { None })
+    };
+    let mut img = image(&vis, inp, &ap_img);
     let mut facet_err_deg = 0.0;
-    let aproj_corr = if inp.a_correct > 0.5 || centers.len() > 1 || inp.iono_correct > 0.5 { Some(&aproj) } else { None };
-    let mut img = image_and_clean(&vis, inp, dl, sigma_img, theta_b,
-        if facet_mode { None } else { aproj_corr });
     if facet_mode {
         // Estimate the screen from the uncorrected first-pass model,
         // then re-image with estimated-phase templates.
@@ -1765,137 +1774,130 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
         // iterates model and gains together).
         for _ in 0..2 {
             let (est, err) = estimate_facet_phases(
-                &vis, &img.components, dl, theta_b, &aproj, na, steps);
+                &vis, &img.components, dl, theta_b, &ap_img, &aproj, dims);
             facet_err_deg = err;
-            aproj_img.iono_est = Some(est);
-            aproj_img.iono_est_steps = steps;
-            img = image_and_clean(&vis, inp, dl, sigma_img, theta_b, Some(&aproj_img));
+            ap_img.iono_est = Some(est);
+            ap_img.iono_est_steps = steps;
+            ap_img.wideband = true;
+            img = image(&vis, inp, &ap_img);
         }
     }
-    let aproj_corr = if facet_mode { Some(&aproj_img) } else { aproj_corr };
     let peak_before = img.dirty_peak;
-    let resid_before = {
-        let c = crop(&img.residual);
-        let mean = c.iter().sum::<f64>() / c.len() as f64;
-        (c.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / c.len() as f64).sqrt()
-    };
-    let rounds = inp.selfcal_rounds.clamp(0.0, 8.0) as usize;
-    let (mut gain_phase_rms, mut gain_amp_rms, mut rounds_done) = (0.0, 0.0, 0usize);
-    for _ in 0..rounds {
-        if img.components.is_empty() { break; }
-        let (gp, ga) = selfcal_correct(
-            &mut vis, &img.components, dl, theta_b, &aproj, na, steps,
-            inp.solint_steps.clamp(1.0, 49.0) as usize,
-            inp.selfcal_amp > 0.5,
-        );
-        gain_phase_rms = gp;
-        gain_amp_rms = ga;
-        rounds_done += 1;
-        img = image_and_clean(&vis, inp, dl, sigma_img, theta_b, aproj_corr);
-    }
-    let (closure_phase_after, _, _) = closure_stats(&vis, na, steps, nchan);
-    let Imaging { beam, dirty, clean, residual, alpha_img,
-                  components: img_components,
-                  dirty_peak, iter_done, recovered, fwhm_x, fwhm_y,
-                  sidelobe, wsum, occupied } = img;
-    let fwhm_pix = 0.5 * (fwhm_x + fwhm_y);
-    let sigma_x = (fwhm_x.min(28.0) / 2.3548).max(0.6);
-    let sigma_y = (fwhm_y.min(28.0) / 2.3548).max(0.6);
-    let clean_sigma_pix = (fwhm_pix.min(24.0) / 2.3548).max(0.6);
-    // Truth image: effective sky convolved with the clean beam.
-    let mut truth = vec![0.0; M * M];
-    for &(x, y, f, s_, _a, ..) in &eff {
-        let cx = M as f64 / 2.0 + x / dl;
-        let cy = M as f64 / 2.0 + y / dl;
-        let sig_src = s_ / dl;
-        let sx = (sigma_x.powi(2) + sig_src.powi(2)).sqrt();
-        let sy = (sigma_y.powi(2) + sig_src.powi(2)).sqrt();
-        let peak = f * sigma_x * sigma_y / (sx * sy);
-        stamp_gauss(&mut truth, cx, cy, peak, sx, sy);
-    }
-
     let stats = |img: &[f64]| {
         let peak = img.iter().cloned().fold(f64::MIN, f64::max);
         let mean = img.iter().sum::<f64>() / img.len() as f64;
         let rms = (img.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / img.len() as f64).sqrt();
         (peak, rms)
     };
+    let resid_before = stats(&crop(&img.residual)).1;
+    let rounds = inp.selfcal_rounds.clamp(0.0, 8.0) as usize;
+    let (mut gain_phase_rms, mut gain_amp_rms, mut rounds_done) = (0.0, 0.0, 0usize);
+    for _ in 0..rounds {
+        if img.components.is_empty() { break; }
+        (gain_phase_rms, gain_amp_rms) = selfcal_correct(
+            [&mut vis, &mut vis_q, &mut vis_u, &mut vis_v],
+            &img.components, dl, theta_b, &ap_img, dims,
+            inp.solint_steps.clamp(1.0, 49.0) as usize,
+            inp.selfcal_amp > 0.5,
+        );
+        rounds_done += 1;
+        img = image(&vis, inp, &ap_img);
+    }
+    let (closure_phase_after, _, _) = closure_stats(&vis, dims);
+
+    // Stokes Q/U/V imaging: same minor cycle, capped iterations.
+    let mut inp_stokes = inp.clone();
+    inp_stokes.clean_iter = inp.clean_iter.min(250.0);
+    inp_stokes.feather = 0.0;
+    let stokes_image = |set: &[Vis]| image(set, &inp_stokes, &ap_img);
+    #[cfg(not(target_arch = "wasm32"))]
+    let [img_q, img_u, img_v] = std::thread::scope(|s| {
+        let f = &stokes_image;
+        [&vis_q, &vis_u, &vis_v].map(|set| s.spawn(move || f(set)))
+            .map(|h| h.join().expect("Stokes imaging thread"))
+    });
+    #[cfg(target_arch = "wasm32")]
+    let [img_q, img_u, img_v] = [&vis_q, &vis_u, &vis_v].map(|set| stokes_image(set));
+
+    let Imaging { beam, dirty, clean, residual, alpha_img,
+                  components: img_components,
+                  dirty_peak, iter_done, recovered, fwhm_x, fwhm_y,
+                  sidelobe, wsum, occupied, sigma_img } = img;
+    let fwhm_pix = 0.5 * (fwhm_x + fwhm_y);
+    let (sigma_x, sigma_y) = clean_beam(fwhm_x, fwhm_y);
+    let clean_sigma_pix = (fwhm_pix.min(24.0) / 2.3548).max(0.6);
+    // Truth image: effective sky convolved with the clean beam.
+    let mut truth = vec![0.0; M * M];
+    for &(x, y, f, s_, _a, ..) in &eff {
+        let cx = M as f64 / 2.0 + x / dl;
+        let cy = M as f64 / 2.0 + y / dl;
+        let (sx, sy) = (sigma_x.hypot(s_ / dl), sigma_y.hypot(s_ / dl));
+        stamp_gauss(&mut truth, cx, cy, f * sigma_x * sigma_y / (sx * sy), sx, sy);
+    }
+
     let (clean_peak, _) = stats(&crop(&clean));
     let (res_peak, res_rms) = stats(&crop(&residual));
     let (_, dirty_rms) = stats(&crop(&dirty));
     let cells_in_disc = PI * (umax / du).powi(2);
-    let uv_fill = 1.0 - (-occupied / cells_in_disc.max(1.0)).exp();
+    let uv_fill = (occupied / cells_in_disc.max(1.0)).min(1.0);
     let coherence = (-phase_sig * phase_sig).exp();
 
-    // Downsample uv points for display (keep both signs implicit in UI).
-    let stride = (nvis / 4000).max(1);
-    let uv: Vec<(f64, f64)> = vis
-        .iter()
-        .step_by(stride)
-        .map(|v| (v.u, v.v))
+    // Downsample uv points for display (both signs implicit in the UI). An
+    // odd stride keeps every channel represented.
+    let stride = (nvis / 6000).max(1) | 1;
+    let uv: Vec<(f64, f64, f64)> = vis.iter().step_by(stride)
+        .map(|v| (v.u, v.v, v.step as f64 / (steps - 1).max(1) as f64))
         .collect();
 
-
-    // Stokes Q/U/V imaging: same minor cycle, capped iterations. (Self-cal
-    // gains are solved on I; Stokes visibilities are imaged uncorrected.)
-    let mut inp_stokes = inp.clone();
-    inp_stokes.clean_iter = inp.clean_iter.min(250.0);
-    let img_q = image_and_clean(&vis_q, &inp_stokes, dl, sigma_img, theta_b, aproj_corr);
-    let img_u = image_and_clean(&vis_u, &inp_stokes, dl, sigma_img, theta_b, aproj_corr);
-    let img_v = image_and_clean(&vis_v, &inp_stokes, dl, sigma_img, theta_b, aproj_corr);
-    let (q_img, u_img, v_img) = (img_q.clean, img_u.clean, img_v.clean);
     // Polarized intensity (debiased) and EVPA, masked where I is faint.
-    let (_, q_rms) = stats(&crop(&img_q.residual));
+    let (q_img, u_img, v_img) = (img_q.clean, img_u.clean, img_v.clean);
+    let q_rms = stats(&crop(&img_q.residual)).1;
     let mut pol_p = vec![0.0f64; M * M];
     let mut evpa = vec![999.0f64; M * M];
     for n in 0..M * M {
         let p2 = q_img[n] * q_img[n] + u_img[n] * u_img[n] - q_rms * q_rms;
-        pol_p[n] = if p2 > 0.0 { p2.sqrt() } else { 0.0 };
+        pol_p[n] = p2.max(0.0).sqrt();
         if clean[n] > 0.08 * clean_peak && pol_p[n] > 3.0 * q_rms {
             evpa[n] = 0.5 * u_img[n].atan2(q_img[n]).to_degrees();
         }
     }
-    // Fractional polarization + EVPA at the I peak.
-    let peak_idx = clean.iter().enumerate()
-        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i).unwrap_or(0);
+    // Fractional polarization + EVPA at the I peak (displayed field).
+    let (_, px, py) = peak_abs(&clean, (M - N) / 2, (M + N) / 2);
+    let peak_idx = py * M + px;
     let pol_frac_peak = if clean[peak_idx] > 0.0 {
         pol_p[peak_idx] / clean[peak_idx]
     } else { 0.0 };
     let evpa_peak = 0.5 * u_img[peak_idx].atan2(q_img[peak_idx]).to_degrees();
-    // Faraday RM synthesis: per-channel Q/U dirty values at the I peak,
+    // Faraday RM synthesis: per-channel Q/U dirty values at the I peak (a
+    // direct Fourier sum towards one pixel, no gridding),
     // F(phi) = sum_k P_k exp(-2i phi (lambda_k^2 - lambda0^2)).
-    let dirty_at = |set: &[Vis], fac: f64| -> f64 {
-        let mut grid = vec![0.0f64; 2 * M * M];
-        let mut cnt = 0.0;
-        for v in set.iter().filter(|v| (v.x - (fac - 1.0)).abs() < 1e-9) {
-            for sgn in [1.0, -1.0] {
-                let iu = ((sgn * v.u / du).round() as i32).rem_euclid(M as i32) as usize;
-                let iv = ((sgn * v.v / du).round() as i32).rem_euclid(M as i32) as usize;
-                grid[2 * (iv * M + iu)] += v.re;
-                grid[2 * (iv * M + iu) + 1] += sgn * v.im;
-                cnt += 1.0;
-            }
-        }
-        let img = ifft2_image(&grid);
-        if cnt > 0.0 { img[peak_idx] / cnt } else { 0.0 }
-    };
+    let (lx, ly) = ((px as f64 - M as f64 / 2.0) * dl, (py as f64 - M as f64 / 2.0) * dl);
+    let mut p_ch = vec![(0.0f64, 0.0f64); nchan];
+    for (q, u) in vis_q.iter().zip(&vis_u) {
+        let (s, c) = (2.0 * PI * (q.u * lx + q.v * ly)).sin_cos();
+        p_ch[q.chan].0 += q.re * c - q.im * s;
+        p_ch[q.chan].1 += u.re * c - u.im * s;
+    }
+    let per_chan = (nvis / nchan) as f64;
+    for p in p_ch.iter_mut() { *p = (p.0 / per_chan, p.1 / per_chan); }
     let lam2_ch: Vec<f64> = chan_fac.iter().map(|f| (lambda / f).powi(2)).collect();
     let lam20 = lam2_ch.iter().sum::<f64>() / lam2_ch.len() as f64;
-    let p_ch: Vec<(f64, f64)> = chan_fac.iter()
-        .map(|&f| (dirty_at(&vis_q, f), dirty_at(&vis_u, f))).collect();
-    let mut faraday = vec![0.0f64; 128];
-    let (mut rm_peak, mut f_peak) = (0.0, -1.0f64);
-    for b in 0..128 {
-        let phi = -1000.0 + 2000.0 * b as f64 / 127.0;
+    let faraday_at = |phi: f64| {
         let (mut fr, mut fi) = (0.0, 0.0);
-        for (k, &(qk, uk)) in p_ch.iter().enumerate() {
-            let phz = -2.0 * phi * (lam2_ch[k] - lam20);
+        for (&(qk, uk), l2) in p_ch.iter().zip(&lam2_ch) {
+            let (s, c) = (-2.0 * phi * (l2 - lam20)).sin_cos();
             // (Q + iU) * exp(i phz)
-            fr += qk * phz.cos() - uk * phz.sin();
-            fi += qk * phz.sin() + uk * phz.cos();
+            fr += qk * c - uk * s;
+            fi += qk * s + uk * c;
         }
-        faraday[b] = (fr * fr + fi * fi).sqrt() / nchan as f64;
-        if faraday[b] > f_peak { f_peak = faraday[b]; rm_peak = phi; }
+        fr.hypot(fi) / nchan as f64
+    };
+    let faraday: Vec<f64> = (0..128).map(|b| faraday_at(-1000.0 + 2000.0 * b as f64 / 127.0)).collect();
+    // Peak on a fine grid, not on the 16 rad/m^2 display bins.
+    let (mut rm_peak, mut f_peak) = (0.0, -1.0f64);
+    for k in -1000..=1000 {
+        let f = faraday_at(k as f64);
+        if f > f_peak * (1.0 + 1e-9) { f_peak = f; rm_peak = k as f64; }
     }
     // Bandwidth depolarization factor for the global RM.
     let depol = {
@@ -1904,63 +1906,35 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
             let phz = 2.0 * inp.rm_global * l2;
             sr += phz.cos(); si += phz.sin();
         }
-        (sr * sr + si * si).sqrt() / nchan as f64
+        sr.hypot(si) / nchan as f64
     };
 
     // Flat-sky (PB-corrected) image: divide by mean PB model, cutoff 0.15
     // so edge noise does not explode without bound.
-    let recovered_corr: f64 = img_components.iter().map(|&(bx, by, flux, _, _)| {
-        let x = (bx as f64 - M as f64 / 2.0) * dl;
-        let y = (by as f64 - M as f64 / 2.0) * dl;
-        flux / aproj.sensitivity(x, y, 1.0).max(0.15)
-    }).sum();
-    // Total-power feathering: single-dish image (truth blurred by TP
-    // beam) supplies short spacings the interferometer misses.
-    // Fourier combine: F = W*FT[TP] + (1-W)*FT[clean],
-    // W = exp(-2 pi^2 sigma_tp^2 k^2).
+    let pix = |k: usize| (k as f64 - M as f64 / 2.0) * dl;
+    let recovered_corr: f64 = img_components.iter()
+        .map(|c| c.flux / aproj.sensitivity(pix(c.bx), pix(c.by), 1.0).max(0.15)).sum();
+    // Total-power feathering: the single-dish image (truth blurred by the
+    // TP beam) supplies short spacings the interferometer misses. Its
+    // transform already carries W = exp(-2 pi^2 sigma_tp^2 k^2), so
+    // F = FT[TP] + (1-W) FT[clean], i.e. out = TP + clean - clean (*) TP beam.
     let mut feather_flux = 0.0;
-    let clean_feathered: Vec<f64> = if inp.feather > 0.5 {
+    let mut clean_display = clean;
+    if inp.feather > 0.5 {
         let sig_tp = (inp.tp_beam.max(1.0) / dl / 2.3548).max(0.6);
         let tp = convolve_gauss(&truth, sig_tp);
-        let to_fft = |img: &[f64]| -> Vec<f64> {
-            let mut a = vec![0.0f64; 2 * M * M];
-            for r in 0..M { for c in 0..M {
-                let sr = (r + M / 2) % M; let sc = (c + M / 2) % M;
-                a[2 * (r * M + c)] = img[sr * M + sc];
-            }}
-            fft2(&mut a, false); a
-        };
-        let mut ft_tp = to_fft(&tp);
-        let ft_cl = to_fft(&clean);
-        for r in 0..M { for c in 0..M {
-            let ky = r.min(M - r) as f64 / M as f64;
-            let kx = c.min(M - c) as f64 / M as f64;
-            let w = (-2.0 * PI * PI * sig_tp * sig_tp * (kx * kx + ky * ky)).exp();
-            let i = 2 * (r * M + c);
-            ft_tp[i] = w * ft_tp[i] + (1.0 - w) * ft_cl[i];
-            ft_tp[i + 1] = w * ft_tp[i + 1] + (1.0 - w) * ft_cl[i + 1];
-        }}
-        fft2(&mut ft_tp, true);
-        let mut out = vec![0.0f64; M * M];
-        for r in 0..M { for c in 0..M {
-            let sr = (r + M / 2) % M; let sc = (c + M / 2) % M;
-            out[sr * M + sc] = ft_tp[2 * (r * M + c)] / (M * M) as f64;
-        }}
-        let beam_area = 2.0 * PI * sigma_x * sigma_y;
-        feather_flux = out.iter().sum::<f64>() / beam_area;
-        out
-    } else { clean.clone() };
-    let clean_display: Vec<f64> = if inp.feather > 0.5 {
-        clean_feathered.clone()
-    } else if inp.pb_correct > 0.5 {
-        clean.iter().enumerate().map(|(n, &val)| {
-            let x = ((n % M) as f64 - M as f64 / 2.0) * dl;
-            let y = ((n / M) as f64 - M as f64 / 2.0) * dl;
-            val / aproj.sensitivity(x, y, 1.0).max(0.15)
-        }).collect()
-    } else {
-        clean.clone()
-    };
+        let low = convolve_gauss(&clean_display, sig_tp);
+        for (x, (t, l)) in clean_display.iter_mut().zip(tp.iter().zip(&low)) { *x += t - l; }
+        feather_flux = clean_display.iter().sum::<f64>() / (2.0 * PI * sigma_x * sigma_y);
+    }
+    if inp.pb_correct > 0.5 {
+        // Same correction for the reference sky, so the panels compare.
+        for n in 0..M * M {
+            let s = aproj.sensitivity(pix(n % M), pix(n / M), 1.0).max(0.15);
+            clean_display[n] /= s;
+            truth[n] /= s;
+        }
+    }
     let mut header = [0.0f64; 80];
     header[0] = N as f64;
     header[1] = na as f64;
@@ -2035,7 +2009,7 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
     header[58] = if inp.a_correct > 0.5 { 1.0 } else { 0.0 };
     header[59] = if inp.pb_correct > 0.5 { 1.0 } else { 0.0 };
     header[60] = recovered_corr;
-    header[61] = centers.len() as f64;
+    header[61] = npt as f64;
     header[62] = aproj.sensitivity(inp.sep_beams / 2.0, 0.0, 1.0);
     header[63] = aproj.sensitivity(0.0, 0.0, 1.0);
     header[64] = inp.iono_deg;
@@ -2071,14 +2045,13 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
 }
 
 /// Flat layout shared by WASM and the desktop GUI JSON:
-/// header[80], uv pairs, antenna pairs, then 11 images
+/// header[80], uv triples (u, v, track position), antenna pairs, then 11 images
 /// (truth/beam/dirty/clean/residual/alpha/Q/U/V/P/EVPA) + Faraday spectrum[128].
 pub fn flatten_radio(r: &RadioResult) -> Vec<f64> {
-    let mut out = Vec::with_capacity(72 + 2 * r.uv.len() + 2 * r.antennas.len() + 11 * N * N + 128);
+    let mut out = Vec::with_capacity(80 + 3 * r.uv.len() + 2 * r.antennas.len() + 11 * N * N + 128);
     out.extend_from_slice(&r.header);
-    for &(u, v) in &r.uv {
-        out.push(u);
-        out.push(v);
+    for &(u, v, t) in &r.uv {
+        out.extend_from_slice(&[u, v, t]);
     }
     for &(x, y) in &r.antennas {
         out.push(x);
@@ -2106,8 +2079,10 @@ pub fn flat_to_json(flat: &[f64]) -> String {
         if i > 0 {
             s.push(',');
         }
-        // Compact but exact-enough formatting.
-        if x.abs() >= 0.001 || *x == 0.0 {
+        // Compact but exact-enough formatting; NaN/inf are not valid JSON.
+        if !x.is_finite() {
+            s.push_str("null");
+        } else if x.abs() >= 0.001 || *x == 0.0 {
             s.push_str(&format!("{x:.5}"));
         } else {
             s.push_str(&format!("{x:.3e}"));

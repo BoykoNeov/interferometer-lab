@@ -55,33 +55,51 @@ fn fringe_search(inp: &VlbiInput, snr_vis: f64, seed: u64)
         }
     }
     // Delay-rate search: delay bins span +-NF/(2*BW), rate +-NT/(2*tint).
-    let mut plane = vec![0.0f64; NF * NT];
-    let (mut best, mut best_d, mut best_r) = (0.0, 0.0, 0.0);
-    for rd in 0..NT {
-        let rate = (rd as f64 / NT as f64 - 0.5) * NT as f64 / inp.tint_s;
-        for dd in 0..NF {
-            let delay = (dd as f64 / NF as f64 - 0.5) * NF as f64
-                / (inp.bw_mhz * 1e6);
-            let (mut sr, mut si) = (0.0, 0.0);
-            for t in 0..NT {
-                let tt = (t as f64 / NT as f64 - 0.5) * inp.tint_s;
-                for f in 0..NF {
-                    let nu = (f as f64 / NF as f64 - 0.5) * inp.bw_mhz * 1e6;
-                    let phi = -2.0 * PI * (nu * delay + rate * tt);
-                    let i = t * NF + f;
-                    sr += vre[i] * phi.cos() - vim[i] * phi.sin();
-                    si += vre[i] * phi.sin() + vim[i] * phi.cos();
-                }
-            }
-            let amp = (sr * sr + si * si).sqrt() / (NF * NT) as f64;
-            plane[rd * NF + dd] = amp;
-            if amp > best {
-                best = amp;
-                best_d = delay * 1e9;
-                best_r = rate * 1e3;
+    // The transform separates: channels -> delay for each time sample,
+    // then time -> rate for each delay.
+    let twiddle = |n: usize| -> Vec<(f64, f64)> {
+        (0..n * n).map(|i| {
+            let (a, b) = ((i / n) as f64 / n as f64 - 0.5, (i % n) as f64 - n as f64 / 2.0);
+            let (s, c) = (-2.0 * PI * a * b).sin_cos();
+            (c, s)
+        }).collect()
+    };
+    let (wf, wt) = (twiddle(NF), twiddle(NT));
+    let mut half = vec![(0.0f64, 0.0f64); NF * NT];
+    for t in 0..NT {
+        for f in 0..NF {
+            let (a, b) = (vre[t * NF + f], vim[t * NF + f]);
+            let row = &wf[f * NF..(f + 1) * NF];
+            for (h, w) in half[t * NF..(t + 1) * NF].iter_mut().zip(row) {
+                h.0 += a * w.0 - b * w.1;
+                h.1 += a * w.1 + b * w.0;
             }
         }
     }
+    let mut sum = vec![(0.0f64, 0.0f64); NF * NT];
+    for t in 0..NT {
+        for rd in 0..NT {
+            let w = wt[t * NT + rd];
+            for (s, h) in sum[rd * NF..(rd + 1) * NF].iter_mut().zip(&half[t * NF..(t + 1) * NF]) {
+                s.0 += h.0 * w.0 - h.1 * w.1;
+                s.1 += h.0 * w.1 + h.1 * w.0;
+            }
+        }
+    }
+    let plane: Vec<f64> = sum.iter().map(|s| s.0.hypot(s.1) / (NF * NT) as f64).collect();
+    let (ibest, best) = plane.iter().enumerate()
+        .fold((0, 0.0f64), |m, (i, &a)| if a > m.1 { (i, a) } else { m });
+    let (rd, dd) = (ibest / NF, ibest % NF);
+    // Sub-bin position: for a sinc response the two largest samples obey
+    // offset = A1 / (A0 + A1). Neighbours wrap around the search window.
+    let refine = |lo: f64, hi: f64| {
+        let (a, sign) = if hi > lo { (hi, 1.0) } else { (lo, -1.0) };
+        sign * a / (best + a)
+    };
+    let dfine = refine(plane[rd * NF + (dd + NF - 1) % NF], plane[rd * NF + (dd + 1) % NF]);
+    let rfine = refine(plane[(rd + NT - 1) % NT * NF + dd], plane[(rd + 1) % NT * NF + dd]);
+    let best_d = (dd as f64 - NF as f64 / 2.0 + dfine) / (inp.bw_mhz * 1e6) * 1e9;
+    let best_r = (rd as f64 - NT as f64 / 2.0 + rfine) / inp.tint_s * 1e3;
     // Peak SNR: amplitude * sqrt(N) (noise sigma of mean = 1/sqrt(N))
     (plane, best * ((NF * NT) as f64).sqrt(), best_d, best_r)
 }
@@ -97,12 +115,12 @@ pub fn simulate_vlbi(inp: &VlbiInput) -> VlbiResult {
     // Target: direct fringe search SNR scales with flux ratio.
     let target_direct_snr = peak_snr * inp.target_ratio;
     // Phase referencing: calibrator solutions transferred; residual
-    // phase rms grows with cycle/coherence: sigma = cycle/coh rad,
+    // phase rms follows Kolmogorov turbulence: sigma = (cycle/coh)^(5/6),
     // coherence = exp(-sigma^2/2). Target coherent SNR after transfer:
-    let sigma_phi = inp.cycle_min / inp.coh_min.max(0.1);
+    let sigma_phi = (inp.cycle_min / inp.coh_min.max(0.1)).powf(5.0 / 6.0);
     let coh_pr = (-0.5 * sigma_phi * sigma_phi).exp();
-    // Target integrated over full track (say 2 h) with transferred phase:
-    let track_gain = (14400.0 / inp.tint_s).sqrt(); // 4 h track
+    // Target integrated over full track (4 h) with transferred phase:
+    let track_gain = (14400.0 / inp.tint_s).sqrt();
     let target_pr_snr = target_direct_snr * coh_pr * track_gain;
     let mut header = vec![0.0f64; 32];
     header[0] = peak_snr;
@@ -117,6 +135,10 @@ pub fn simulate_vlbi(inp: &VlbiInput) -> VlbiResult {
     header[9] = NT as f64;
     header[10] = inp.delay_ns;
     header[11] = inp.rate_mhz;
+    // Half-width of the unambiguous search window; true values beyond it
+    // alias back in.
+    header[12] = NF as f64 / (2.0 * inp.bw_mhz * 1e6) * 1e9; // ns
+    header[13] = NT as f64 / (2.0 * inp.tint_s) * 1e3;       // mHz
     VlbiResult { header, plane }
 }
 
@@ -135,15 +157,15 @@ pub fn validate_vlbi() -> Vec<(String, f64, f64, bool)> {
     // Peak SNR <= snr_vis*sqrt(N)=32, reduced by off-bin sinc loss
     add("Fringe peak SNR", r.header[0], 21.0,
         (16.0..36.0).contains(&r.header[0]));
-    // Delay bin = 1/BW = 3.9 ns; recovered within 2 bins
+    // Delay bin = 1/BW = 3.9 ns; interpolated to a fraction of a bin
     add("Recovered delay ns", r.header[1], 120.0,
-        (r.header[1] - 120.0).abs() < 8.0);
+        (r.header[1] - 120.0).abs() < 1.0);
     // Rate bin = 1/tint = 3.3 mHz
     add("Recovered rate mHz", r.header[2], 8.0,
-        (r.header[2] - 8.0).abs() < 7.0);
+        (r.header[2] - 8.0).abs() < 1.0);
     add("Uncorrected coherence", r.header[3], 0.0, r.header[3] < 0.1);
     // Weak target: direct fringe undetectable, phase-ref recovers
-    add("Target direct SNR", r.header[4], 1.6, r.header[4] < 5.0);
-    add("Target phase-ref SNR", r.header[5], 7.0, r.header[5] > 5.0);
+    add("Target direct SNR", r.header[4], 1.1, r.header[4] < 5.0);
+    add("Target phase-ref SNR", r.header[5], 6.6, r.header[5] > 5.0);
     out
 }

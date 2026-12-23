@@ -1,6 +1,7 @@
 //! Pulsar scintillation + gating: thin-screen dynamic spectrum,
 //! DM sweep, folding, on-pulse gating gain.
 
+use crate::frb::normal_cdf;
 use crate::Rng;
 
 pub const NF: usize = 96; // frequency channels
@@ -56,38 +57,31 @@ pub fn simulate_pulsar(inp: &PulsarInput) -> PulsarResult {
     // Correlation lengths in cells.
     let lf = (dnu / chan_mhz).max(0.3);
     let lt = (tau / sub_min).max(0.3);
-    // Gaussian random field with separable exponential correlation
-    // (AR(1) smoothing both axes), intensity = exp(field - var/2)
-    // gives modulation index ~1 in strong scintillation.
+    // Strong scintillation: the electric field is a complex Gaussian, so
+    // intensity |E|^2 is exponentially distributed (modulation index 1).
+    // Each quadrature is a separable AR(1) field. Intensity decorrelates
+    // as the square of the field, so with the usual definitions (1/e in
+    // time, half-power in frequency) the field lengths are 2 lt and
+    // 2 lf / ln 2.
+    let at = (-1.0 / (2.0 * lt)).exp();
+    let af = (-std::f64::consts::LN_2 / (2.0 * lf)).exp();
     let mut rng = Rng::new(inp.seed.wrapping_add(4242));
-    let mut field = vec![0.0f64; NF * NT];
-    for x in field.iter_mut() { *x = rng.gauss(); }
-    let af = (-1.0 / lt).exp(); // inner loop runs over time
-    let at = (-1.0 / lf).exp(); // outer smoothing runs over freq
-    for _ in 0..1 {
-        for f in 0..NF {
-            let mut prev = 0.0;
-            for t in 0..NT {
-                let i = f * NT + t;
-                prev = af * prev + (1.0 - af * af).sqrt() * field[i];
-                field[i] = prev;
-            }
+    let mut quadrature = || {
+        let mut x: Vec<f64> = (0..NF * NT).map(|_| rng.gauss()).collect();
+        // The first sample is already unit variance, so the recursion is
+        // stationary from the start.
+        for f in 0..NF { for t in 1..NT {
+            let i = f * NT + t;
+            x[i] = at * x[i - 1] + (1.0 - at * at).sqrt() * x[i];
+        } }
+        for i in NT..NF * NT {
+            x[i] = af * x[i - NT] + (1.0 - af * af).sqrt() * x[i];
         }
-        for t in 0..NT {
-            let mut prev = 0.0;
-            for f in 0..NF {
-                let i = f * NT + t;
-                prev = at * prev + (1.0 - at * at).sqrt() * field[i];
-                field[i] = prev;
-            }
-        }
-    }
-    let mean: f64 = field.iter().sum::<f64>() / field.len() as f64;
-    let var: f64 = field.iter().map(|x| (x - mean).powi(2)).sum::<f64>()
-        / field.len() as f64;
-    let sd = var.sqrt().max(1e-9);
-    let dynspec: Vec<f64> = field.iter()
-        .map(|x| ((x - mean) / sd - 0.5).exp()).collect();
+        x
+    };
+    let (re, im) = (quadrature(), quadrature());
+    let dynspec: Vec<f64> = re.iter().zip(&im)
+        .map(|(a, b)| 0.5 * (a * a + b * b)).collect();
     // Measured modulation index of band-averaged flux vs time.
     let band: Vec<f64> = (0..NT).map(|t| {
         (0..NF).map(|f| dynspec[f * NT + t]).sum::<f64>() / NF as f64
@@ -101,8 +95,9 @@ pub fn simulate_pulsar(inp: &PulsarInput) -> PulsarResult {
     // Pulse profile: Gaussian duty cycle; DM sweep across band
     // smears it unless dedispersed. Delay across band (ms):
     // dt = 4.15 DM (nu_lo^-2 - nu_hi^-2), nu in GHz.
-    let nu_lo = inp.freq_ghz - inp.bw_mhz / 2000.0;
-    let nu_hi = inp.freq_ghz + inp.bw_mhz / 2000.0;
+    let half_bw = (inp.bw_mhz / 2000.0).min(0.9 * inp.freq_ghz);
+    let nu_lo = inp.freq_ghz - half_bw;
+    let nu_hi = inp.freq_ghz + half_bw;
     let dm_sweep_ms = 4.15 * inp.dm
         * (1.0 / (nu_lo * nu_lo) - 1.0 / (nu_hi * nu_hi));
     let duty = (inp.duty_pct / 100.0).clamp(0.005, 0.5);
@@ -113,23 +108,33 @@ pub fn simulate_pulsar(inp: &PulsarInput) -> PulsarResult {
     } else {
         dm_sweep_ms / inp.period_ms * NP as f64
     };
-    let eff_sigma = (sigma_bins * sigma_bins
-        + (smear_bins / 2.355).powi(2)).sqrt();
-    let amp = sigma_bins / eff_sigma; // flux conserved
+    // The sweep is a boxcar across the band; convolve it with the pulse
+    // and wrap around the period (flux conserved).
     let mut profile = vec![0.0f64; NP];
     let mut profile_ideal = vec![0.0f64; NP];
+    let w = smear_bins.max(1e-6);
+    let wraps = (w / (2.0 * NP as f64)).ceil() as i64 + 2;
     for i in 0..NP {
-        let d = (i as f64 - NP as f64 / 2.0).abs();
-        let dd = d.min(NP as f64 - d);
-        profile[i] = amp * (-0.5 * (dd / eff_sigma).powi(2)).exp();
-        profile_ideal[i] = (-0.5 * (dd / sigma_bins).powi(2)).exp();
+        for k in -wraps..=wraps {
+            let d = i as f64 - NP as f64 / 2.0 + (k * NP as i64) as f64;
+            let ideal = (-0.5 * (d / sigma_bins).powi(2)).exp();
+            profile_ideal[i] += ideal;
+            profile[i] += if w < 0.05 * sigma_bins { ideal } else {
+                (normal_cdf((d + w / 2.0) / sigma_bins) - normal_cdf((d - w / 2.0) / sigma_bins))
+                    * sigma_bins * (2.0 * std::f64::consts::PI).sqrt() / w
+            };
+        }
     }
-    // Gating: keep on-pulse window = 2*duty; noise sigma scales
+    // Gating: keep on-pulse window = 2*(smeared) duty; noise sigma scales
     // sqrt(window), signal kept ~all: SNR gain = 1/sqrt(2*duty)
     // relative to ungated continuum-style averaging.
-    let gate_frac = (2.0 * duty).min(1.0);
+    let smear = smear_bins / NP as f64;
+    let gate_frac = (2.0 * duty.hypot(smear)).min(1.0);
     let gate_gain = if inp.gate > 0.5 { 1.0 / gate_frac.sqrt() } else { 1.0 };
-    let peak = profile.iter().cloned().fold(0.0, f64::max);
+    // Pulsed amplitude: smearing past a full period leaves only a
+    // constant level, which folding cannot see.
+    let peak = profile.iter().cloned().fold(0.0, f64::max)
+        - profile.iter().cloned().fold(f64::MAX, f64::min);
 
     let mut header = vec![0.0f64; 32];
     header[0] = dnu;
@@ -172,12 +177,20 @@ pub fn validate_pulsar() -> Vec<(String, f64, f64, bool)> {
     let raw = simulate_pulsar(&PulsarInput {
         dedisperse: 0.0, dm: 200.0, period_ms: 100.0, ..Default::default()
     });
-    add("Profile peak no dedispersion", raw.header[5], 0.10, raw.header[5] < 0.25);
+    add("Profile peak no dedispersion", raw.header[5], 0.0, raw.header[5] < 0.25);
     add("Profile peak dedispersed", r.header[5], 1.0, r.header[5] > 0.9);
     // Gating gain duty 5%: 1/sqrt(0.1)=3.16
     add("Gating SNR gain duty 5%", r.header[6], 3.16,
         (r.header[6] - 3.16).abs() < 0.05);
+    // One scintle: intensity is exponential, <I^2>/<I>^2 = 2.
+    let mut m2 = 0.0;
+    for seed in 0..20 {
+        let d = simulate_pulsar(&PulsarInput { dm: 60.0, seed, ..Default::default() }).dynspec;
+        let mean = d.iter().sum::<f64>() / d.len() as f64;
+        m2 += d.iter().map(|x| x * x).sum::<f64>() / d.len() as f64 / (mean * mean) / 20.0;
+    }
+    add("Scintillation <I^2>/<I>^2", m2, 2.0, (m2 - 2.0).abs() < 0.15);
     // Modulation index: many scintles averaged -> m << 1.
-    add("Band modulation index", r.header[2], 0.1, r.header[2] < 0.35);
+    add("Band modulation index", r.header[2], 0.18, r.header[2] < 0.35);
     out
 }

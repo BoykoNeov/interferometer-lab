@@ -86,9 +86,9 @@ pub fn validate_solar() -> Vec<(String, f64, f64, bool)> {
     let mut out = Vec::new();
     let d = SolarInput::default();
     let r = simulate_solar(&d);
-    out.push(("Type II start freq (MHz)".into(), r.header[0], 80.0,
-        (30.0..200.0).contains(&r.header[0])));
-    out.push(("Type II drift (MHz/min)".into(), r.header[2], -20.0,
+    out.push(("Type II start freq (MHz)".into(), r.header[0], 50.8,
+        (r.header[0] - 50.8).abs() < 1.0));
+    out.push(("Type II drift (MHz/min)".into(), r.header[2], -9.7,
         r.header[2] < 0.0));
     let fast = simulate_solar(&SolarInput { shock_kms: 2000.0, ..d });
     out.push(("Drift scales with shock speed".into(),

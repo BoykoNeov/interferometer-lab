@@ -74,11 +74,20 @@ pub fn simulate_line(inp: &LineInput) -> LineResult {
             vmin = vmin.min(mom1[i]); vmax_obs = vmax_obs.max(mom1[i]);
         }
     }
-    // profile width W50: channels above half peak
+    // profile width W50: outermost half-peak crossings, approached
     let peak = spectrum.iter().cloned().fold(0.0, f64::max);
-    let above: Vec<f64> = vchan.iter().zip(&spectrum)
-        .filter(|(_, s)| **s > 0.5 * peak).map(|(v, _)| *v).collect();
-    let w50 = if above.len() > 1 { above[above.len()-1] - above[0] } else { 0.0 };
+    // from each side, interpolated between channels.
+    let half = 0.5 * peak;
+    let cross = |a: usize, b: usize| { // a below half, b above
+        let (sa, sb) = (spectrum[a], spectrum[b]);
+        vchan[a] + (vchan[b] - vchan[a]) * (half - sa) / (sb - sa)
+    };
+    let first = spectrum.iter().position(|s| *s > half);
+    let last = spectrum.iter().rposition(|s| *s > half);
+    let w50 = match (first, last) {
+        (Some(a), Some(b)) if a > 0 && b + 1 < NV => cross(b + 1, b) - cross(a - 1, a),
+        _ => 0.0,
+    };
     // horns: local maxima in outer thirds vs centre dip
     let third = NV / 3;
     let horn_l = spectrum[..third].iter().cloned().fold(0.0, f64::max);
