@@ -1,8 +1,8 @@
 [package]
 name = "interferometer"
-version = "0.25.0"
+version = "0.26.0"
 edition = "2021"
-description = "Radio aperture-synthesis + LIGO noise-budget simulator: one Rust core for desktop and browser (WASM)"
+description = "Radio-astronomy and gravitational-wave interferometry lab: one Rust core for desktop and browser (WASM)"
 license = "MIT"
 
 [lib]

@@ -40,8 +40,8 @@
   scale-convolved PSF templates T0/T1/T2 from the Taylor PSFs, so
   MS-CLEAN and MT-MFS compose instead of being separate imagers.
   One channel / Högbom mode reduces exactly to the v0.1 behaviour
-  (all earlier anchors unchanged). α bias ~0.2 at ±40% bandwidth is
-  documented Taylor truncation, not hidden.
+  (all earlier anchors unchanged). The α bias of ~0.2 at ±40% bandwidth
+  was blamed on Taylor truncation; it was a dropped cross term (D34).
 - **D12** Wide-field scenario is parameterized by field of view in
   degrees (beam size in radians), not by distorting the physical
   baseline/frequency: at 0° the exact w phase is still computed with
@@ -54,8 +54,8 @@
   minor cycle (not derived from I components), so leakage, Faraday
   depolarization and noise behave honestly. Faraday spectrum is
   sampled at the I peak only — a teaching RM synthesis, not a
-  Faraday cube. Self-cal gains (solved on I) are not applied to
-  Stokes; documented in MODEL.md.
+  Faraday cube. Self-cal gains solved on I are applied to
+  Q/U/V since v0.26.
 - **D14** A-projection is the same minor-cycle position-dependent-PSF
   machinery as the w-term (D12), generalized to 2-D position bins
   carrying A_i A_j/mean-PB per visibility; not gridding-convolution
@@ -99,3 +99,20 @@
 - **D31** Burst chi2 is energy-ratio proxy, not full TF chi2. HI disk flat curve + exponential density. Solar density Newkirk-like.
 - **D32** FRB/CMB/PTA analytic cores; PTA SNR illustrative scaling, HD curve exact.
 - **D33** Maser/shower/LISA analytic cores; LISA ASD Robson-like + confusion approx.
+- **D34** v0.26 review: where an anchor's reference value had been copied
+  from the model's own output, the reference now comes from theory or
+  literature. Errors found that way are pinned in `tests/regressions.rs`.
+  Supersedes D25 (overlap reduction is now exact), D28 (Fisher matrix
+  gained eta at 1PN) and the known-screen caveat of D17.
+- **D35** Hermitian input is transformed in real pairs, model predictions
+  are shared between rounds, and Stokes images run on threads on the
+  desktop. Results are the same as with plain loops up to rounding.
+- **D36** UI: one table (`MODULES`) declares each experiment's controls,
+  presets, figures and text; one plot class draws every figure with axes,
+  hover readout and CSV/PNG export. The WASM core runs in a worker and
+  only the newest request is kept, so sliders stay responsive.
+- **D37** Presets start from the defaults instead of the current sliders,
+  so a preset always shows the same thing. LIGO detector and source
+  presets are two separate groups that combine.
+- **D38** Scenario links stay at v1. Values are clamped to the control's
+  range and unknown keys are ignored, so old and damaged links are safe.

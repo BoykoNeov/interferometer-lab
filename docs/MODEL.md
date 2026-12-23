@@ -20,7 +20,8 @@ Högbom CLEAN → restored image + residual.
   exp(−2πi(u l_k + v m_k)) exp(−2π²σ_k²(u²+v²)). Baseline (east, north) →
   (u, v, w) by the standard equatorial rotation with hour angle, declination
   and array latitude; Earth rotation sweeps each baseline along an elliptical
-  uv track. The w-term is computed but not applied (small-field approximation).
+  uv track. The w-term is always in the visibilities; correcting for it is optional
+  (see Wide field below).
 - **Arrays**: 2-antenna, triangle, VLA-like Y (27), ALMA-like spiral (36),
   EHT-like sparse (8), MeerKAT-like core+outriggers (40), SKA-like random
   (48), filled hex aperture. Layouts are schematic, normalized to Bmax.
@@ -42,14 +43,16 @@ Högbom CLEAN → restored image + residual.
   with frequency (bandwidth synthesis: VLA snapshot sidelobe 18% → 5.8%
   with 8 channels), component fluxes S0(ν/f0)^α with per-component α
   (flat cores, steep lobes/halo), primary beam narrows with ν. Imaging
-  is two-term Taylor MT-MFS: dirty D0/D1 and PSFs PSF_m = FT{x^m·sampling},
-  minor cycle res0 -= amp(T0+αT1), res1 -= amp(T1+αT2); α map =
-  restored I1/I0 masked at 8% of peak. Double source (α = 0 / −1,
-  4 channels ±40%): measured −0.20 / −1.18 — the ~0.2 bias is Taylor
-  truncation at large fractional bandwidth (real MT-MFS uses 3 terms).
+  is two-term Taylor MT-MFS: dirty D0/D1 and PSFs PSF_m = FT{x^m·sampling}.
+  Each minor-cycle step solves the 2×2 system for (I0, I1) at the peak,
+  including the PSF1 cross term, and subtracts both from both residuals;
+  the α map is restored I1/I0, masked at 8% of peak. Double source
+  (α = 0 / −1, 4 channels ±40%): measured −0.01 / −1.02. Up to v0.25 the
+  cross term was dropped, which gave −0.20 / −1.18.
 - **Errors/noise**: per-antenna Gaussian phase/amplitude errors (seeded,
   reproducible), thermal noise from the radiometer equation
-  σ_vis = SEFD/√(2·BW·t), σ_img ≈ σ_vis/√N_vis.
+  σ_vis = SEFD/√(2·BW·t). σ_img propagates the actual imaging weights,
+  σ_vis √Σw² / Σw, and matches the measured rms within 5%.
 - **Wide field / w-term**: visibility phase is exact,
   -2π[ul + vm + w(√(1-l²-m²)-1)]. The field-of-view slider sets the
   synthesized beam in radians (a low-frequency-array scenario: 60° field
@@ -68,13 +71,14 @@ Högbom CLEAN → restored image + residual.
   jet knots 25-35%, lobes 40% with RM +50/-30, halo 10% RM 80).
   EVPA rotates as chi0 + (RM_comp + RM_global) lambda^2 per channel;
   Q/U/V visibilities imaged with the same minor cycle (iterations capped
-  at 250; self-cal gains solved on I are not applied to Stokes).
+  at 250, components of either sign); gains solved on I are applied to
+  Q/U/V too.
   P = sqrt(Q^2+U^2) debiased, EVPA masked at 3 sigma_P. Instrumental
   leakage slider adds a D-term (I -> Q/U at fixed 40 deg phase):
   5% leakage on an unpolarized sky fakes exactly 5.0% polarization.
   Faraday RM synthesis from per-channel Q/U at the I peak:
   F(phi) = sum P_k exp(-2i phi (lambda_k^2 - lambda0^2)); RM=100,
-  8 channels over +-50% bandwidth recovers phi=102 rad/m2 while the
+  8 channels over +-50% bandwidth recovers phi=100 rad/m2 while the
   channel-averaged pol fraction depolarizes by factor 0.28. At RM=300
   the Faraday peak aliases to -134 — lambda^2 Nyquist, as in real life.
 - **Primary beam / A-projection**: PB FWHM slider in synthesized beams
@@ -98,7 +102,8 @@ Högbom CLEAN → restored image + residual.
   sensitivity 0.29, apparent 0.56/0.58 Jy; 3x3 at half-PB spacing
   sensitivity 1.19, apparent 2.44/2.38, PB-corrected 2.05/2.00 Jy,
   dynamic range 378 -> 1743. S>1 is overlap gain in apparent units;
-  corrected flux is physical. Self-cal gains shared across pointings.
+  corrected flux is physical. Self-cal gains
+  are solved per pointing.
 - **Ionospheric phase screen**: Kolmogorov Fourier modes (28 modes,
   amplitude k^-11/6, unit variance), pierce point = antenna position
   + 0.06 x direction(beams) + frozen-flow drift per step; phase rms
@@ -106,63 +111,80 @@ Högbom CLEAN → restored image + residual.
   dirty peak 0.98 -> 0.68, residual rms 0.0017 -> 0.0086, dynamic
   range 591 -> 80; 120 deg peak 0.27, dyn 24. DI self-cal (3 rounds)
   partially helps (peak 0.93, dyn 150) but cannot fit direction
-  dependence. DD correction (templates carry exact screen phase,
-  finer 2.5-beam bins) recovers flux ~1.95 and dyn ~180+; residual
-  floor from binning/iterations. Screen assumed known when correcting
-  — real facet calibration estimates it, documented.
+  dependence. DD correction with the exact screen recovers
+  flux 1.94 and dyn 616, matching the screen-free 591. At 120 deg even
+  the exact screen fails (flux 1.07, dyn 50): the dirty image is too
+  smeared for its peak to mark a source. A-projection never uses the
+  screen; before v0.26 it did, which hid the ionosphere for free.
 - **Detector network + localization** (LIGO tab): H/L/V/K/I sites,
   approximate published arm azimuths, exact antenna-pattern tensor
   F+/Fx with polarization psi and inclination iota; per-detector SNR
   = optimal SNR x pattern factor (same sensitivity curve for all —
   Virgo/KAGRA differ in reality, documented). Arrival delays vs
   geocentre; timing Fisher matrix sigma_t=1/(2 pi rho sigma_f),
-  sigma_f=60 Hz, arrival time marginalised. GW170817-like at design:
-  H 68 L 67 V 26 -> network 98, HLV area ~2 deg2; HL alone = ring
-  (timing only; amplitude ratios ignored); at 200 Mpc HLV area
-  54 deg2. Sky map = network response grid 72x36.
+  sigma_f = effective bandwidth of the signal in this noise, arrival time marginalised. GW170817-like at design:
+  network SNR 98, HLV area 1.1 deg2; HL alone = ring (timing only;
+  amplitude ratios ignored). Sky map = network response grid 72x36.
 - **Facet calibration** (iono correction mode 2): screen estimated
   from data — uncorrected first-pass CLEAN model, per-facet peeling
   of other facets, per-antenna phase solve per facet (5x5, 5-beam)
   and time block (6) by iterative weighted phasor averaging with
   dispersive scaling, two model/gain rounds, then DD template
   imaging with estimated phases. 60 deg screen, 4 channels:
-  uncorrected flux 1.66 dyn 86; facet flux 1.94 dyn 149; known
-  screen flux 1.93 dyn 316. Estimated phases are effective phases
+  uncorrected dyn 80 (1 channel); facet flux 2.14 (true 2), dyn 157. Estimated phases are effective phases
   fitting the smeared model, not the true screen (baseline phase
   error vs truth ~66 deg) — flux recovery is the honest metric.
-- **FRB**: sweep 630 ms DM500, dedispersion gain, Macquart z.
-  **CMB/SZE**: SZ null 217 GHz, acoustic peaks. **PTA**:
-  Hellings-Downs HD(0)=0.5, HD(90)<0, HD(180)=0.25. **Report**
-  generator (Markdown + scenario hash).
+- **FRB**: nu^-2 sweep (630 ms at DM 500, 1.2-1.6 GHz), intra-channel
+  smearing, nu^-4 scattering as a one-sided exponential convolution
+  (fluence conserved, peak delayed), incoherent dedispersion, Macquart z.
+- **CMB / SZ**: thermal SZ with the Itoh relativistic expansion to
+  second order in theta_e: null 217.5 GHz for cold gas, x1.022 at
+  10 keV. The power spectrum is a smooth curve through the Planck
+  peaks with a baryon-dependent odd/even ratio, not a Boltzmann code.
+- **PTA**: exact Hellings-Downs curve, HD(0)=0.5, HD(180)=0.25;
+  residual rms from h_c = A (f/yr^-1)^-2/3 integrated above 1/T
+  (285 ns for A=2.4e-15 over 15 yr). The SNR is a scaling law.
+- **OH masers**: four 18 cm lines with opacities 1:5:9:1 and gain
+  e^tau; sigma-pair splittings 0.59 (1665) and 0.354 (1667) km/s per mG;
+  saturation ignored, so lines narrow as sqrt(tau).
+- **Air shower**: isothermal atmosphere, Cherenkov angle from the
+  refractive index at X_max, ring at tan(theta_c) x distance;
+  geomagnetic and Askaryan fields add as vectors. Profile illustrative.
+- **LISA**: Robson+2019 instrument noise and galactic confusion (band
+  ends at 1 Hz), PhenomA amplitude, sky-averaged
+  SNR^2 = 16/5 int |h|^2/S_n df, from the frequency at mission start.
+  1e5+1e5 Msun at z=3: SNR 800, 618 from the inspiral alone.
 - **Burst/glitch**: sine-Gaussian excess power vs chirp MF + chi2
-  veto. **HI line cube**: rotating disk, moment maps, W50=339 vs
+  veto. **HI line cube**: rotating disk, moment maps, W50=348 vs
   346 km/s expected, horn/dip 2.2. **Solar Type II**: plasma drift
-  -9.7 MHz/min at 1000 km/s from 51 MHz. **Guided tour** 7 tabs.
+  -9.7 MHz/min at 1000 km/s from 51 MHz.
 - **Template bank**: Mc ratio 0.95-1.05 log-spaced; 50 templates
-  recover 81% BNS SNR (0.2% spacing still loses 19% - why real
+  recover 87% BNS SNR (0.2% spacing still loses 13% - why real
   banks are huge), best ratio locates Mc; trials noise max grows
   sqrt(2 ln(81N)).
-- **Fisher PE**: 4-param (lnMc, lnD, tc, phic) Fisher matrix from
-  inspiral phase/amplitude derivatives, scaled to network SNR.
-  BNS 100 Mpc HLV design: sigma Mc 0.0024%, sigma D 2.5% (lower
+- **Fisher PE**: 5-param (lnMc, eta, lnD, tc, phic) Fisher matrix from
+  1PN inspiral phase (chirp mass and eta) and amplitude derivatives, scaled to network SNR.
+  BNS 100 Mpc HLV design: sigma Mc 0.0025%, sigma D 2.5% (lower
   bound, no inclination degeneracy).
 - **Bandpass+delay calibration**: per-antenna ripple + delay phase
   slope; per-channel gain solve vs true model (idealized calibrator
-  scan). 20% ripple + 0.5 ns, 8 ch: dyn 8.7 -> 1421 calibrated.
+  scan). 20% ripple + 0.5 ns, 8 ch: dyn 9 -> 1607 calibrated.
 - **Matched-filter game**: chirp injected into coloured noise
   (freq domain), template Mc ratio slider, arrival-time search;
-  exact template recovers 99.6% analytic SNR, 10% mismatch 11%,
+  BNS exact template recovers SNR 37.2 of 34.9 (the noise adds +-1 and
+  the time search picks the maximum), 10% mismatch 11%,
   noise-only max 3.0 sigma.
 - **Stochastic background**: cross-correlation SNR integral with
-  overlap reduction gamma(f) approx per pair (HL gamma0=-0.89,
-  first zero 64 Hz); SNR ~ sqrt(T), Omega sensitivity reported.
+  exact Allen-Romano overlap reduction gamma(f) per pair (HL
+  gamma0=-0.891, first zero 64.5 Hz); SNR ~ sqrt(T), Omega sensitivity reported.
 - **Feathering**: TP image (truth blurred by single-dish beam)
-  Fourier-combined with CLEAN image, W=exp(-2pi^2 sigma_tp^2 k^2);
+  Fourier-combined with CLEAN image, F = FT[TP] + (1-W) FT[clean],
+  W=exp(-2pi^2 sigma_tp^2 k^2) (already contained in TP);
   halo flux 1.899/1.900 Jy feathered.
 - **VLBI tab**: delay-rate fringe search (64x64 DFT plane),
   peak SNR ~ snr_vis sqrt(N), coherence sinc losses, phase
-  referencing transfer sigma_phi = cycle/coh, target SNR over
-  2 h track.
+  referencing transfer sigma_phi ~ (cycle/coh)^(5/6), target SNR over
+  a 4 h track.
 - **21 cm EoR tab**: 2-D power spectrum, horizon wedge slope
   D_M H(z)/(c(1+z)) (3.4 at z=8), foreground leakage exp decay
   above horizon, EoR window + buffer, thermal noise ~1/t,
@@ -177,9 +199,9 @@ Högbom CLEAN → restored image + residual.
   step, amplitude slider. Flagger: whole-channel median outlier,
   whole-step median outlier, per-channel MAD sigma clip (2 passes);
   flagged vis excluded from imaging/self-cal/facet. 20 Jy, 8 chan:
-  unflagged dyn 1421 -> 90; flagged (5 sigma) dyn 1407, flagged
-  25.3%. At 3 Jy threshold trade is real: 3 sigma dyn 1226/23%
-  flagged vs 5 sigma dyn 471/4%. UI score = 300 log10(dyn)
+  unflagged dyn 1607 -> 89; flagged (5 sigma) dyn 1596, flagged
+  25.3%. At 3 Jy the threshold matters: 3 sigma dyn 1332 vs 5 sigma
+  dyn 461. UI score = 300 log10(dyn)
   - 500 flagged_frac - flux-error penalty. Stokes I only.
 - **Closure quantities**: closure phase arg(V_ij V_jk conj(V_ik)) over
   sampled triangles and closure amplitude |V_ij||V_kl|/(|V_ik||V_jl|) over
@@ -230,7 +252,7 @@ Waveform: Newtonian chirp, merger at t = 0.
 
 ### Known limitations
 - Component shapes are power-law caricatures, not the full aLIGO noise model
-  (no violin modes, no Newtonian/gravity-gradient noise, no squeezing).
+  (no violin modes, no Newtonian/gravity-gradient noise).
 - Inspiral-only SNR: merger/ringdown power is omitted, so heavy binaries
   (ℳ ≳ 30 M☉) are underestimated relative to full IMR waveforms.
 - GW150914 anchor is *optimal orientation at design sensitivity* (SNR ≈ 68);
@@ -248,7 +270,7 @@ Waveform: Newtonian chirp, merger at t = 0.
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 118/118)
+## Validation anchors (`interf validate`, 134/134)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux
@@ -264,3 +286,11 @@ amp+phase self-cal flux; aLIGO min ASD, BNS range, GW150914-like
 optimal SNR, shot ∝ 1/√P,
 radiation pressure ∝ √P, seismic wall, chirp mass, f_ISCO, horizon/range,
 arm-length scaling.
+
+## Regression tests (`tests/regressions.rs`)
+
+Each test pins an error that v0.25 made: image noise against the measured
+rms, unbiased α and beam steepening, feathered halo flux, mosaic self-cal,
+bounded facet CLEAN, A-projection leaving the ionosphere alone, waveform
+aliasing, matched-filter noise, FRB scattering, LISA overflow for light
+binaries, and the Faraday plot against the reported RM.

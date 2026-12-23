@@ -1,5 +1,5 @@
 //! Desktop GUI: serves the embedded interactive UI on 127.0.0.1 and answers
-//! /api/radio and /api/ligo with the native Rust core. Fully offline, zero
+//! /api/<experiment> with the native Rust core. Fully offline, zero
 //! crates. Closing this console window stops the simulator.
 
 use interferometer::ligo::{flatten_ligo, simulate_ligo, LigoInput};

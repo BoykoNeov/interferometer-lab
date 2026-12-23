@@ -133,3 +133,29 @@ fn scattering_delays_and_broadens() {
     let delay = centroid(3.0) - centroid(0.001);
     assert!((delay - 3.0).abs() < 0.4, "centroid moved {delay} ms for tau = 3 ms");
 }
+
+/// Every light-to-heavy binary gives a finite SNR (the confusion fit used
+/// to overflow above the band and return NaN), growing with mass here.
+#[test]
+fn lisa_snr_is_finite_over_the_slider_range() {
+    use interferometer::lisa::*;
+    for years in [0.5, 1.0, 4.0] {
+        for m in [1e3, 1e4, 1e5, 1e6, 1e7] {
+            for z in [0.1, 1.0, 10.0, 20.0] {
+                let r = simulate_lisa(&LisaInput { m1: m, m2: m, z, years });
+                assert!(r.header[..9].iter().chain(&r.curve).all(|v| v.is_finite()), "{m} {z} {years}");
+                assert!(r.header[2] >= r.header[6]);
+            }
+        }
+    }
+}
+
+/// The plotted Faraday spectrum must show its peak where the header says.
+#[test]
+fn plotted_faraday_peak_matches_reported_rm() {
+    let r = simulate_radio(&RadioInput { sky: 4, nchan: 8.0, bw_frac: 1.0, rm_global: 80.0, ..Default::default() });
+    let (k, _) = r.faraday.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+    assert!((-1000.0 + 4.0 * k as f64 - r.header[54]).abs() <= 4.0);
+    // 80 set plus the lobe's own 50.
+    assert!((r.header[54] - 130.0).abs() < 5.0, "{}", r.header[54]);
+}

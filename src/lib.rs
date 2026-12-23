@@ -473,7 +473,7 @@ pub struct RadioResult {
     pub stokes_v: Vec<f64>,
     pub pol_p: Vec<f64>,
     pub evpa: Vec<f64>,
-    pub faraday: Vec<f64>, // |F(phi)|, 128 bins over -1000..1000 rad/m^2
+    pub faraday: Vec<f64>, // |F(phi)|, 501 samples over -1000..1000 rad/m^2
 }
 
 /// One visibility with its baseline/time identity and the noiseless true
@@ -1892,8 +1892,8 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
         }
         fr.hypot(fi) / nchan as f64
     };
-    let faraday: Vec<f64> = (0..128).map(|b| faraday_at(-1000.0 + 2000.0 * b as f64 / 127.0)).collect();
-    // Peak on a fine grid, not on the 16 rad/m^2 display bins.
+    let faraday: Vec<f64> = (0..=500).map(|b| faraday_at(-1000.0 + 4.0 * b as f64)).collect();
+    // Peak on a fine grid, finer than the plotted samples.
     let (mut rm_peak, mut f_peak) = (0.0, -1.0f64);
     for k in -1000..=1000 {
         let f = faraday_at(k as f64);
@@ -2046,9 +2046,9 @@ pub fn simulate_radio(inp: &RadioInput) -> RadioResult {
 
 /// Flat layout shared by WASM and the desktop GUI JSON:
 /// header[80], uv triples (u, v, track position), antenna pairs, then 11 images
-/// (truth/beam/dirty/clean/residual/alpha/Q/U/V/P/EVPA) + Faraday spectrum[128].
+/// (truth/beam/dirty/clean/residual/alpha/Q/U/V/P/EVPA) + Faraday spectrum[501].
 pub fn flatten_radio(r: &RadioResult) -> Vec<f64> {
-    let mut out = Vec::with_capacity(80 + 3 * r.uv.len() + 2 * r.antennas.len() + 11 * N * N + 128);
+    let mut out = Vec::with_capacity(80 + 3 * r.uv.len() + 2 * r.antennas.len() + 11 * N * N + r.faraday.len());
     out.extend_from_slice(&r.header);
     for &(u, v, t) in &r.uv {
         out.extend_from_slice(&[u, v, t]);

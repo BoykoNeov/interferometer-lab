@@ -33,6 +33,8 @@ fn s_instrument(f: f64) -> f64 {
 /// and 4 yr (more binaries are resolved and removed with time);
 /// interpolated in between, held outside.
 fn s_confusion(f: f64, years: f64) -> f64 {
+    // The fit has vanished by 10 mHz; far above, exp() overflows (inf * 0).
+    if f > 0.02 { return 0.0; }
     // years, alpha, beta, kappa, gamma, f_knee
     const FIT: [[f64; 6]; 4] = [
         [0.5, 0.133, 243.0, 482.0, 917.0, 0.00258],
@@ -100,7 +102,9 @@ pub fn simulate_lisa(inp: &LisaInput) -> LisaResult {
     }
     // Sky/polarisation/inclination-averaged SNR^2 = 16/5 int |h~|^2/S_n df
     // (Robson+2019 eq. 26), midpoint rule in ln f.
+    // The band ends at 1 Hz, so light binaries leave it before merging.
     let snr2 = |hi: f64| {
+        let hi = hi.min(1.0);
         let nf = 1000;
         let span = (hi / f_start).ln();
         if span <= 0.0 { return 0.0; }
