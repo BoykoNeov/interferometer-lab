@@ -116,3 +116,8 @@
   presets are two separate groups that combine.
 - **D38** Scenario links stay at v1. Values are clamped to the control's
   range and unknown keys are ignored, so old and damaged links are safe.
+- **D39** LIGO signals include merger and ringdown. PhenomB instead of the
+  PhenomA already in the LISA tab: against LALSuite's PhenomD, PhenomA was
+  24% high for GW150914 and 80% at 10:1, PhenomB 7% and 38%. Neutron-star
+  pairs keep the ISCO cutoff, so BNS ranges are unchanged. Reference values
+  in the tests come from LALSuite, not from this code.

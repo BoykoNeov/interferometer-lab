@@ -11,7 +11,7 @@ browser, the desktop and the command line.
 - **Web**: open `index.html` (single file, WASM core embedded, works offline).
 - **Windows**: double-click `interf-gui.exe`. It opens the lab in your
   browser, fully offline. Close the console window to stop it.
-- **CLI**: `interf validate` (134 anchors),
+- **CLI**: `interf validate` (136 anchors),
   `interf radio [array] [sky] [hours] [phase_deg] [selfcal_rounds] [amp_pct] [amp_selfcal]`,
   `interf ligo [m1] [m2] [distance_Mpc]`.
 

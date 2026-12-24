@@ -1,29 +1,30 @@
-//! LIGO-style laser interferometer: analytic noise budget + inspiral SNR.
+//! LIGO-style laser interferometer: analytic noise budget, SNR and searches.
 //!
 //! The strain amplitude spectral density (ASD) is a sum in quadrature of
 //! physically-scaled components calibrated to the aLIGO design curve
 //! (minimum ~2.8e-24 /sqrt(Hz) near 146 Hz, BNS range ~190 Mpc):
 //! seismic wall, suspension thermal, coating thermal, quantum radiation
 //! pressure (low f, grows with power) and shot noise (high f, falls with
-//! power). SNR uses the Newtonian inspiral amplitude integrated against
-//! the one-sided PSD. See docs/MODEL.md for formulas and caveats.
+//! power). SNR integrates the signal of `binary.rs` against the one-sided
+//! PSD. See docs/MODEL.md for formulas and caveats.
 
+use crate::binary::{ringdown, time_from, waveform, Signal};
 use std::f64::consts::PI;
 
 const G: f64 = 6.674_30e-11;
-const C: f64 = 299_792_458.0;
+pub(crate) const C: f64 = 299_792_458.0;
 const MSUN: f64 = 1.988_47e30;
-const MPC: f64 = 3.085_677_581e22;
+pub(crate) const MPC: f64 = 3.085_677_581e22;
 const R_EARTH: f64 = 6.371e6;
 
 /// Speed-of-light-scaled chirp time G Mc / c^3, seconds, Mc in Msun.
-fn t_sun(m: f64) -> f64 {
+pub(crate) fn t_sun(m: f64) -> f64 {
     G * m * MSUN / C.powi(3)
 }
 
 /// |h~(f)| f^(7/6) of an optimally oriented Newtonian inspiral:
 /// sqrt(5/24) pi^-2/3 (G Mc/c^3)^(5/6) (c/D).
-fn inspiral_amp(mc: f64, distance_mpc: f64) -> f64 {
+pub(crate) fn inspiral_amp(mc: f64, distance_mpc: f64) -> f64 {
     (5.0f64 / 24.0).sqrt() * PI.powf(-2.0 / 3.0) * t_sun(mc).powf(5.0 / 6.0)
         * (C / (distance_mpc.max(0.1) * MPC))
 }
@@ -140,26 +141,29 @@ pub fn f_isco(m_total: f64) -> f64 {
     C.powi(3) / (6.0f64.sqrt() * 6.0 * PI * G * m_total * MSUN)
 }
 
-/// Inspiral SNR (single detector, optimal orientation) for a binary at
-/// distance_mpc, integrating 10 Hz .. f_ISCO against the model PSD.
+/// SNR (single detector, optimal orientation) for a binary at
+/// distance_mpc: the whole signal from 10 Hz against the model PSD.
 pub fn snr(inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
-    let f_hi = f_isco(m1 + m2).min(2000.0);
+    let signal = Signal::new(m1, m2, distance_mpc);
+    snr_up_to(inp, &signal, signal.end)
+}
+
+/// The part of the SNR collected between 10 Hz and f_hi.
+fn snr_up_to(inp: &LigoInput, signal: &Signal, f_hi: f64) -> f64 {
+    let f_hi = f_hi.min(signal.end).min(2000.0);
     let f_lo = 10.0;
     if f_hi <= f_lo {
         return 0.0;
     }
-    let amp = inspiral_amp(chirp_mass(m1, m2), distance_mpc);
+    let density = |f: f64| (signal.h(f) / asd_components(f, inp)[0]).powi(2);
     let n = 600;
     let mut integral = 0.0;
     let mut prev_f = f_lo;
-    let mut prev_val = {
-        let asd = asd_components(f_lo, inp)[0];
-        (amp * f_lo.powf(-7.0 / 6.0)).powi(2) / (asd * asd)
-    };
+    let mut prev_val = density(f_lo);
     for i in 1..=n {
-        let f = f_lo * (f_hi / f_lo).powf(i as f64 / n as f64);
-        let asd = asd_components(f, inp)[0];
-        let val = (amp * f.powf(-7.0 / 6.0)).powi(2) / (asd * asd);
+        // The last point may round past the end of the signal.
+        let f = (f_lo * (f_hi / f_lo).powf(i as f64 / n as f64)).min(f_hi);
+        let val = density(f);
         integral += 0.5 * (val + prev_val) * (f - prev_f);
         prev_f = f;
         prev_val = val;
@@ -167,14 +171,15 @@ pub fn snr(inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
     (4.0 * integral).sqrt()
 }
 
-/// SNR^2-weighted rms frequency spread of the inspiral, Hz.
+/// SNR^2-weighted rms frequency spread of the signal, Hz.
 fn effective_bandwidth(inp: &LigoInput) -> f64 {
-    let f_hi = f_isco(inp.m1 + inp.m2).clamp(11.0, 2000.0);
+    let signal = Signal::new(inp.m1, inp.m2, inp.distance_mpc);
+    let f_hi = signal.end.clamp(11.0, 2000.0);
     let (mut s0, mut s1, mut s2) = (0.0, 0.0, 0.0);
     for i in 0..400 {
         let f = 10.0 * (f_hi / 10.0).powf((i as f64 + 0.5) / 400.0);
-        // f^-7/3 / PSD df, df ~ f on a log grid
-        let w = f.powf(-4.0 / 3.0) / asd_components(f, inp)[0].powi(2);
+        // |h|^2 / PSD df, df ~ f on a log grid
+        let w = f * (signal.h(f) / asd_components(f, inp)[0]).powi(2);
         s0 += w;
         s1 += w * f;
         s2 += w * f * f;
@@ -185,13 +190,15 @@ fn effective_bandwidth(inp: &LigoInput) -> f64 {
 pub struct LigoResult {
     pub header: [f64; 64],
     pub sky_grid: Vec<f64>, // 72x36 network response factor
-    pub asd: Vec<[f64; 7]>,      // f, total, seismic, susp, coating, radpress, shot
+    /// f, total, seismic, susp, coating, radpress, shot, signal 2 sqrt(f) |h~|
+    pub asd: Vec<[f64; 8]>,
     pub wave: Vec<[f64; 3]>,     // t (s, merger at 0), h, f_gw
     pub orf: Vec<[f64; 2]>,      // f, overlap reduction gamma(f) of the pair
     pub mf_series: Vec<[f64; 2]>, // arrival-time offset (s), filter SNR
 }
 
 pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
+    let signal = Signal::new(inp.m1, inp.m2, inp.distance_mpc);
     let n_asd = 220;
     let mut asd = Vec::with_capacity(n_asd);
     let (mut min_asd, mut f_min) = (f64::MAX, 0.0);
@@ -202,7 +209,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
             min_asd = c[0];
             f_min = f;
         }
-        asd.push([f, c[0], c[1], c[2], c[3], c[4], c[5]]);
+        asd.push([f, c[0], c[1], c[2], c[3], c[4], c[5], 2.0 * f.sqrt() * signal.h(f)]);
     }
     let mc = chirp_mass(inp.m1, inp.m2);
     let mtot = inp.m1 + inp.m2;
@@ -214,37 +221,8 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     let bns_horizon = 100.0 * bns_snr_100 / 8.0;
     let bns_range = bns_horizon / 2.26;
 
-    // Chirp waveform: last seconds before merger (Newtonian inspiral).
-    // f(t) from tau = tc - t; phase phi = phi_c - 2 (tau / (5 tchirp))^(5/8)...
-    let mc_si = mc * MSUN;
-    let d = inp.distance_mpc.max(0.1) * MPC;
-    let tchirp = G * mc_si / C.powi(3); // seconds
-    // Phase to merger 2 (tau / (5 tchirp))^(5/8). Sample uniformly in
-    // phase, not time: a uniform time grid aliases the thousands of cycles
-    // of a light binary. Show the inspiral from 20 Hz, last 40 cycles.
-    let phase_of = |tau: f64| 2.0 * (tau / (5.0 * tchirp)).powf(5.0 / 8.0);
-    // tau(f) = (5/256) (G Mc/c^3)^-5/3 (pi f)^-8/3
-    let tau_20 = (5.0 / 256.0) * tchirp.powf(-5.0 / 3.0) * (PI * 20.0).powf(-8.0 / 3.0);
-    let phase_end = phase_of(tchirp);
-    let phase_start = phase_of(tau_20).min(phase_end + 40.0 * 2.0 * PI);
-    let n_wave = 1200;
-    let mut wave = Vec::with_capacity(n_wave);
-    let mut h_peak = 0.0f64;
-    for i in 0..n_wave {
-        let frac = i as f64 / (n_wave - 1) as f64;
-        let phase = phase_start + (phase_end - phase_start) * frac;
-        let tau = 5.0 * tchirp * (phase / 2.0).powf(8.0 / 5.0);
-        // The Newtonian chirp is only trusted to ~ISCO; hold f beyond it.
-        let f = ((1.0 / PI) * (5.0 / (256.0 * tau)).powf(3.0 / 8.0) * tchirp.powf(-5.0 / 8.0))
-            .min(f_isco(mtot) * 1.6);
-        // h amplitude (optimal orientation): (4/D)(G Mc/c^2)(pi G Mc f/c^3)^(2/3)
-        let h_amp = (4.0 / d)
-            * (G * mc_si / C.powi(2))
-            * (PI * G * mc_si * f / C.powi(3)).powf(2.0 / 3.0);
-        let h = h_amp * phase.cos();
-        h_peak = h_peak.max(h.abs());
-        wave.push([-tau, h, f]);
-    }
+    let wave = waveform(inp.m1, inp.m2, inp.distance_mpc);
+    let h_peak = wave.iter().fold(0.0f64, |m, w| m.max(w[1].abs()));
 
     let mut header = [0.0f64; 64];
     header[0] = min_asd;
@@ -257,7 +235,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     header[7] = mtot;
     header[8] = f_isco(mtot);
     header[9] = h_peak;
-    header[10] = tau_20;
+    header[10] = time_from(20.0, t_sun(mc)); // s from 20 Hz to merger
     header[11] = inp.power_w * 6.0; // circulating arm power, kW (gain ~6000)
     header[12] = 85.0 * 4.0 / inp.arm_km.max(0.1); // cavity pole Hz
     header[13] = horizon;
@@ -267,7 +245,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     header[17] = asd.len() as f64;
     header[18] = wave.len() as f64;
     header[19] = snr(inp, 36.0, 29.0, 410.0); // GW150914-like reference
-    header[20] = (5.0 / 256.0) * tchirp.powf(-5.0 / 3.0) * (PI * 20.0).powf(-8.0 / 3.0);
+    header[20] = ringdown(inp.m1, inp.m2).map_or(0.0, |r| r.0); // Hz, 0 = none
     // Squeezing bookkeeping: effective dB after loss, and BNS range
     // gain against the same detector with squeezing off.
     let eta = (inp.squeeze_loss_pct / 100.0).clamp(0.0, 0.95);
@@ -326,29 +304,29 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     {
         let mc_inj = chirp_mass(inp.m1, inp.m2);
         let mc_tmpl = mc_inj * inp.mf_ratio.clamp(0.5, 2.0);
-        let f_hi = f_isco(inp.m1 + inp.m2).clamp(11.0, 1000.0);
+        let f_hi = signal.end.clamp(11.0, 1000.0);
         let nf = 1000usize;
         let psi = |f: f64, mc: f64| (3.0 / 128.0) * (PI * t_sun(mc) * f).powf(-5.0 / 3.0);
         let mut rng = crate::Rng::new(20261221);
         // Frequency bins, trapezoid widths, PSD, data. Each bin carries
         // Gaussian noise of variance S/(4 df) per quadrature (one-sided
         // PSD S), so <n|n> per bin is 2 and a unit template has sigma 1.
-        struct Bin { f: f64, df: f64, psd: f64, sig: f64, re: f64, im: f64 }
+        struct Bin { f: f64, df: f64, psd: f64, h: f64, sig: f64, re: f64, im: f64 }
         let fgrid = |i: f64| 10.0 * (f_hi / 10.0).powf(i / (nf - 1) as f64);
-        let amp_inj = inspiral_amp(mc_inj, inp.distance_mpc);
         let data: Vec<Bin> = (0..nf).map(|i| {
             let x = i as f64;
-            let f = fgrid(x);
+            let f = fgrid(x).min(f_hi);
+            let h = signal.h(f);
             let df = 0.5 * (fgrid((x + 1.0).min((nf - 1) as f64)) - fgrid((x - 1.0).max(0.0)));
             let psd = asd_components(f, inp)[0].powi(2);
             let sig = (psd / (4.0 * df)).sqrt();
             let (mut re, mut im) = (rng.gauss() * sig, rng.gauss() * sig);
             if inp.mf_inject > 0.5 {
                 let (s, c) = psi(f, mc_inj).sin_cos();
-                re += amp_inj * f.powf(-7.0 / 6.0) * c;
-                im += amp_inj * f.powf(-7.0 / 6.0) * s;
+                re += h * c;
+                im += h * s;
             }
-            Bin { f, df, psd, sig, re, im }
+            Bin { f, df, psd, h, sig, re, im }
         }).collect();
         // Search +-80 ms in 81 steps of 2 ms. Stepping the arrival time
         // multiplies each bin by a fixed phasor, so no trig in the loop.
@@ -358,12 +336,13 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         let twist: Vec<(f64, f64)> = data.iter()
             .map(|b| { let (s, c) = (-2.0 * PI * b.f * dt).sin_cos(); (c, s) }).collect();
         // Filter output |<d|h>|/sqrt(<h|h>) vs arrival-time offset; the
-        // template amplitude cancels, so only its shape f^-7/6 enters.
+        // template's overall amplitude cancels. Its phase is Newtonian at
+        // all frequencies, for the signal and the template alike.
         let filter = |mc: f64| -> [f64; NSHIFT] {
-            let norm: f64 = data.iter().map(|b| b.f.powf(-7.0 / 3.0) / b.psd * b.df).sum();
+            let norm: f64 = data.iter().map(|b| b.h * b.h / b.psd * b.df).sum();
             let mut z: Vec<(f64, f64)> = data.iter().map(|b| {
                 let (s, c) = (-(psi(b.f, mc) + 2.0 * PI * b.f * t0)).sin_cos();
-                let w = b.f.powf(-7.0 / 6.0) / b.psd * b.df;
+                let w = b.h / b.psd * b.df;
                 (w * (b.re * c - b.im * s), w * (b.re * s + b.im * c))
             }).collect();
             std::array::from_fn(|_| {
@@ -414,7 +393,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
                     ep += (re * re + im * im) / (b.sig * b.sig);
                     dof += 2.0;
                 }
-                let a = b.f.powf(-7.0 / 6.0);
+                let a = b.h;
                 let (s, c) = psi(b.f, mc_inj).sin_cos();
                 mr += (re * c + im * s) * a / b.psd * b.df;
                 mi += (im * c - re * s) * a / b.psd * b.df;
@@ -438,13 +417,15 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         // ln eta) of a 1PN inspiral h ~ Mc^(5/6)/D f^-7/6 exp(i psi),
         // psi = 3/128 x^-5/3 [1 + (20/9)(743/336 + 11/4 eta) y^2/3],
         // x = pi G Mc f/c^3, y = pi G M f/c^3 = x eta^-3/5.
+        // The phase formula fails past the last stable orbit, so there
+        // the signal only counts toward the distance.
         {
             let eta = inp.m1 * inp.m2 / (inp.m1 + inp.m2).powi(2);
             let mut fisher = [[0.0f64; 5]; 5];
             for b in &data {
                 let f = b.f;
-                let a = amp_inj * f.powf(-7.0 / 6.0);
-                let w = 4.0 * a * a / b.psd * b.df; // SNR^2 density
+                let w = 4.0 * b.h * b.h / b.psd * b.df; // SNR^2 density
+                if f > f_isco(mtot) { fisher[1][1] += w; continue; }
                 let x = PI * t_sun(mc_inj) * f;
                 let y23 = (x * eta.powf(-0.6)).powf(2.0 / 3.0);
                 let lead = (3.0 / 128.0) * x.powf(-5.0 / 3.0);
@@ -488,6 +469,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         }
     }
 
+    header[63] = snr_up_to(inp, &signal, f_isco(mtot)); // inspiral only
     header[60] = effective_bandwidth(inp);
     header[61] = orf.len() as f64;
     header[62] = mf_series.len() as f64;
@@ -496,7 +478,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
 }
 
 pub fn flatten_ligo(r: &LigoResult) -> Vec<f64> {
-    let mut out = Vec::with_capacity(64 + 7 * r.asd.len() + 3 * r.wave.len()
+    let mut out = Vec::with_capacity(64 + 8 * r.asd.len() + 3 * r.wave.len()
         + r.sky_grid.len());
     out.extend_from_slice(&r.header);
     for row in &r.asd {
@@ -717,12 +699,18 @@ pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {
     // Optimal orientation at design sensitivity; the actual GW150914
     // detectors saw SNR ~19/13 at O1 sensitivity with unfavourable
     // antenna-pattern factors (~0.4-0.6).
+    // References: LALSuite's IMRPhenomD amplitude against the same noise,
+    // SEOBNRv4 peak strain and ringdown.
     add(
         "GW150914-like SNR, optimal, design",
         r.header[19],
-        60.0,
-        (35.0..90.0).contains(&r.header[19]),
+        96.7,
+        (r.header[19] / 96.7 - 1.0).abs() < 0.1,
     );
+    add("GW150914-like peak strain (1e-21)", r.header[9] * 1e21, 1.86,
+        (r.header[9] / 1.86e-21 - 1.0).abs() < 0.03);
+    add("GW150914-like ringdown (Hz)", r.header[20], 273.3,
+        (r.header[20] / 273.3 - 1.0).abs() < 0.01);
     // Shot noise falls, radiation pressure rises with power (SQL trade-off).
     let lo = asd_components(500.0, &LigoInput { power_w: 31.25, ..d.clone() });
     let hi = asd_components(500.0, &LigoInput { power_w: 500.0, ..d.clone() });

@@ -129,8 +129,8 @@ fn main() {
             println!("squeeze effective {:.1} dB, BNS range gain {:+.1}% vs unsqueezed ({:.0} Mpc)",
                 h[21], h[23], h[22]);
             println!("BNS horizon {:.0} Mpc   range {:.0} Mpc", h[3], h[4]);
-            println!("binary {}+{} Msun at {} Mpc: Mc {:.1}  fISCO {:.0} Hz  SNR {:.1} (1 detector)",
-                inp.m1, inp.m2, inp.distance_mpc, h[6], h[8], h[5]);
+            println!("binary {}+{} Msun at {} Mpc: Mc {:.1}  fISCO {:.0} Hz  SNR {:.1} (1 detector), {:.1} from the inspiral",
+                inp.m1, inp.m2, inp.distance_mpc, h[6], h[8], h[5], h[63]);
             println!("peak strain {:.2e}   inspiral from 20 Hz: {:.2} s   arm power {:.0} kW",
                 h[9], h[10], h[11]);
             println!("network {:.0} det: SNR H {:.1} L {:.1} V {:.1} K {:.1} I {:.1} -> net {:.1}, 90% area {:.0} deg2",

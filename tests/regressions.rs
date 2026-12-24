@@ -1,8 +1,9 @@
 //! One test per physics bug fixed in the 0.26 review, each comparing the
 //! model with a number that does not come from the model itself.
 
+use interferometer::binary::{ringdown, waveform};
 use interferometer::frb::{simulate_frb, FrbInput};
-use interferometer::ligo::{simulate_ligo, LigoInput};
+use interferometer::ligo::{f_isco, simulate_ligo, snr, LigoInput};
 use interferometer::{simulate_radio, RadioInput, N};
 
 fn quiet() -> RadioInput {
@@ -173,4 +174,65 @@ fn plotted_faraday_peak_matches_reported_rm() {
     assert!((-1000.0 + 4.0 * k as f64 - r.header[54]).abs() <= 4.0);
     // 80 set plus the lobe's own 50.
     assert!((r.header[54] - 130.0).abs() < 5.0, "{}", r.header[54]);
+}
+
+/// SNR including merger and ringdown, against LALSuite's IMRPhenomD (no
+/// spin, same noise curve, 10 Hz to 2 kHz, 410 Mpc). PhenomA, which the
+/// LISA tab uses, is up to 30% off here. Stopping at the last stable
+/// orbit gave 68 for 36+29 and 46 for 100+100.
+#[test]
+fn merger_snr_matches_phenom_d() {
+    for (m1, m2, reference) in [
+        (5.0, 5.0, 22.9), (10.0, 10.0, 38.5), (10.0, 1.4, 16.0), (20.0, 5.0, 34.2),
+        (30.0, 10.0, 52.5), (36.0, 29.0, 96.7), (50.0, 50.0, 141.7),
+        (100.0, 50.0, 162.1), (100.0, 100.0, 214.7),
+    ] {
+        let rho = snr(&LigoInput::default(), m1, m2, 410.0);
+        assert!((rho / reference - 1.0f64).abs() < 0.12, "{m1}+{m2}: {rho} vs {reference}");
+    }
+}
+
+/// Waveform and ringdown against LALSuite's SEOBNRv4 (no spin, 410 Mpc).
+#[test]
+fn merger_waveform_matches_seobnr() {
+    for (m1, m2, peak, f_peak, f_ring, tau_ms) in [
+        (36.0, 29.0, 1.86e-21, 178.0, 273.3, 3.76), (30.0, 30.0, 1.74e-21, 194.0, 297.9, 3.47),
+        (40.0, 10.0, 8.85e-22, 208.0, 302.2, 2.81), (50.0, 5.0, 4.90e-22, 176.0, 244.1, 3.07),
+    ] {
+        let wave = waveform(m1, m2, 410.0);
+        let near = |a: f64, b: f64, tol: f64| assert!((a / b - 1.0).abs() < tol, "{m1}+{m2}: {a} vs {b}");
+        near(wave.iter().fold(0.0, |m, w| w[1].abs().max(m)), peak, 0.02);
+        near(wave.iter().find(|w| w[0] == 0.0).unwrap()[2], f_peak, 0.03);
+        let (f, tau) = ringdown(m1, m2).unwrap();
+        near(f, f_ring, 0.01);
+        near(tau * 1000.0, tau_ms, 0.03);
+        // No jumps in time, frequency or strain; it rings down to nothing.
+        for w in wave.windows(2) {
+            assert!(w[1][0] > w[0][0] && w[1][2] >= w[0][2]);
+            assert!((w[1][1] - w[0][1]).abs() < 0.3 * peak);
+        }
+        assert!(wave.last().unwrap()[1].abs() < 0.01 * peak);
+    }
+}
+
+/// Two neutron stars are still a plain inspiral.
+#[test]
+fn neutron_stars_stop_at_the_last_stable_orbit() {
+    let r = simulate_ligo(&LigoInput { m1: 1.4, m2: 1.4, ..Default::default() });
+    assert!(ringdown(1.4, 1.4).is_none() && r.wave.last().unwrap()[0] <= 0.0);
+    assert!((r.header[5] - r.header[63]).abs() < 1e-9);
+    assert!(r.asd.iter().all(|a| (a[7] > 0.0) == (a[0] <= f_isco(2.8))));
+}
+
+/// Fixed-phase squeezing costs the inspiral of heavy binaries SNR.
+#[test]
+fn phase_squeezing_hurts_heavy_inspirals() {
+    let run = |m: f64, db: f64| simulate_ligo(&LigoInput {
+        m1: m, m2: m, squeeze_db: db, squeeze_mode: 0.0, ..Default::default() }).header;
+    for m in [32.5, 50.0, 60.0, 70.0, 80.0, 100.0] {
+        let (off, on) = (run(m, 0.0), run(m, 10.0));
+        println!("{m}: all {:.1} -> {:.1}, inspiral {:.1} -> {:.1}", off[5], on[5], off[63], on[63]);
+        assert!(on[63] < off[63]);
+    }
+    assert!(run(100.0, 10.0)[5] < run(100.0, 0.0)[5]);
 }

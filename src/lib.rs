@@ -11,6 +11,7 @@
 //! (theta = lambda / Bmax) so arrays can be compared directly; the physical
 //! angular scale is reported in the header. See docs/MODEL.md.
 
+pub mod binary;
 pub mod ligo;
 pub mod pulsar;
 pub mod eor;

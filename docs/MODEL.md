@@ -1,6 +1,6 @@
 # Model — Interferometer Lab
 
-One zero-crate Rust core (`src/lib.rs` radio, `src/ligo.rs` laser) powers the
+One zero-crate Rust core (`src/lib.rs` radio, `src/ligo.rs` laser, `src/binary.rs` its signals) powers the
 CLI (`interf`), the Windows GUI (`interf-gui`, embedded UI served on
 127.0.0.1) and the browser build (same core compiled to WASM, hand-written
 `extern "C"` exports, no wasm-bindgen). Desktop and browser therefore run
@@ -244,18 +244,38 @@ Analytic ASD components, summed in quadrature, calibrated to aLIGO design
 | radiation pressure | 2e-24 (50/f)² √(P/125 W) (40 kg/m) |
 | shot noise | 1e-24 √(1+(f/f_pole)²) / √(P/125 W), f_pole = 85 Hz·(4 km/L) |
 
-All displacement noises scale as 4 km/L in strain. SNR: Newtonian inspiral
-|h̃(f)| = √(5/24) π^(−2/3) (Gℳ/c³)^(5/6) (c/D) f^(−7/6), integrated
-10 Hz → f_ISCO against the PSD, single detector, optimal orientation.
-Horizon = distance at SNR 8; range = horizon/2.26 (sky/orientation average).
-Waveform: Newtonian chirp, merger at t = 0.
+All displacement noises scale as 4 km/L in strain. SNR: |h̃(f)|
+integrated from 10 Hz to the end of the signal (at most 2 kHz) against the
+PSD, single detector, optimal orientation. Horizon = distance at SNR 8;
+range = horizon/2.26 (sky/orientation average).
+
+**Signal** (`src/binary.rs`):
+
+- *Two neutron stars* (both below 3 M☉): Newtonian inspiral
+  |h̃(f)| = √(5/24) π^(−2/3) (Gℳ/c³)^(5/6) (c/D) f^(−7/6) up to f_ISCO.
+- *Black holes*: PhenomB inspiral-merger-ringdown amplitude without spin
+  (Ajith et al. 2011). GW150914-like at design: SNR 103, of which 62 from
+  the inspiral up to f_ISCO. Checked against LALSuite's IMRPhenomD with the
+  same noise curve: within 11% up to 4:1 (GW150914-like 97).
+- *Waveform plot*: Newtonian chirp that bends over to the peak frequency
+  and strain of numerical relativity at t = 0, then the l = m = 2 mode of
+  the remnant (spin and mass from fits, frequency and decay time from Berti
+  et al. 2006). GW150914-like: peak 1.85e-21, 274 Hz, 3.7 ms; SEOBNRv4
+  gives 1.86e-21, 273 Hz, 3.8 ms.
 
 ### Known limitations
 - Component shapes are power-law caricatures, not the full aLIGO noise model
   (no violin modes, no Newtonian/gravity-gradient noise).
-- Inspiral-only SNR: merger/ringdown power is omitted, so heavy binaries
-  (ℳ ≳ 30 M☉) are underestimated relative to full IMR waveforms.
-- GW150914 anchor is *optimal orientation at design sensitivity* (SNR ≈ 68);
+- Black holes have no spin. PhenomB reads high for unequal masses: 38% at
+  60+6 M☉ and a factor 2 at 100+3 M☉ compared with PhenomD.
+- Masses are used as detector-frame masses at every distance: multiply by
+  1+z yourself for distant sources.
+- The matched filter gives signal and template the same Newtonian phase at
+  all frequencies. The Fisher matrix takes phase information only below
+  f_ISCO, so mass errors of heavy binaries are upper estimates.
+- LISA still uses the older PhenomA amplitude, which reads higher: 24%
+  above PhenomD for a GW150914-like binary in the LIGO band.
+- GW150914 anchor is *optimal orientation at design sensitivity* (SNR ≈ 103);
   the real detectors at O1 sensitivity with antenna-pattern factors ~0.4–0.6
   recorded ≈ 19 (H1) / 13 (L1), network 24.
 
@@ -263,14 +283,15 @@ Waveform: Newtonian chirp, merger at t = 0.
   quadrature: shot PSD x[(1-eta)e^-2r+eta], radiation pressure
   anti-squeezed x[(1-eta)e^+2r+eta]. Frequency-dependent (filter
   cavity): both get the squeezed factor. At design, 10 dB / 10% loss:
-  FD BNS range 193 -> 240 Mpc (+24%), GW150914-like SNR 68 -> 73;
-  phase-only range 210 Mpc but GW150914-like SNR 68 -> 49 (heavy
+  FD BNS range 193 -> 240 Mpc (+24%), GW150914-like SNR 103 -> 127;
+  phase-only range 210 Mpc, GW150914-like SNR 103 -> 111, but its
+  inspiral part 62 -> 45, and 100+100 Msun 220 -> 179 (heavy
   binaries live at low f where anti-squeezing hurts) — the O3->O4
   lesson. Loss caps it: 15 dB injected at 10% loss = 8.9 dB effective,
   range 249 Mpc, barely past 10 dB injected. Era presets carry
   squeezing: O3 3 dB phase, A+/Voyager/CE 10 dB FD.
 
-## Validation anchors (`interf validate`, 134/134)
+## Validation anchors (`interf validate`, 136/136)
 
 Point-source dirty peak = flux; 2-antenna fringe sidelobe = 100%; VLA-Y
 sidelobe snapshot 18% → 8 h 5.5%; CLEAN recovers double-source flux
@@ -293,4 +314,5 @@ Each test pins an error that v0.25 made: image noise against the measured
 rms, unbiased α and beam steepening, feathered halo flux, mosaic self-cal,
 bounded facet CLEAN, A-projection leaving the ionosphere alone, waveform
 aliasing, matched-filter noise, FRB scattering and its overflow at high DM, LISA overflow for light
-binaries, and the Faraday plot against the reported RM.
+binaries, and the Faraday plot against the reported RM. Merger SNR and waveform are
+pinned to LALSuite values.
