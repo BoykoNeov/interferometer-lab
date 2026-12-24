@@ -1,7 +1,8 @@
 //! LISA: millihertz GW sensitivity (Robson, Cornish & Liu 2019), galactic
 //! binary confusion foreground, massive black-hole merger SNR with a
-//! PhenomA inspiral-merger-ringdown amplitude (Ajith et al. 2007).
+//! PhenomB inspiral-merger-ringdown amplitude (`binary::Signal`).
 
+use crate::binary::{ringdown, Signal};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
@@ -51,37 +52,11 @@ fn s_confusion(f: f64, years: f64) -> f64 {
     s(&FIT[i]) * (1.0 - w) + s(&FIT[i + 1]) * w
 }
 
-/// PhenomA amplitude |h~(f)| of a binary of redshifted masses (Msun) at
-/// luminosity distance dl (m), optimally oriented.
-struct PhenomA { amp: f64, merge: f64, ring: f64, sigma: f64, cut: f64 }
-impl PhenomA {
-    fn new(m1: f64, m2: f64, dl: f64) -> Self {
-        const TSUN: f64 = 4.925_491e-6; // G Msun / c^3
-        let m = (m1 + m2) * TSUN;
-        let eta = m1 * m2 / (m1 + m2).powi(2);
-        let k = |a: f64, b: f64, c: f64| (a * eta * eta + b * eta + c) / (PI * m);
-        let merge = k(0.29740, 0.044810, 0.095560);
-        let amp = (5.0 * eta / 24.0).sqrt() * PI.powf(-2.0 / 3.0)
-            * m.powf(5.0 / 6.0) * (2.998e8 / dl) * merge.powf(-7.0 / 6.0);
-        PhenomA { amp, merge, ring: k(0.59411, 0.089794, 0.19111),
-            sigma: k(0.50801, 0.077515, 0.022369), cut: k(0.84845, 0.12848, 0.27299) }
-    }
-    fn h(&self, f: f64) -> f64 {
-        let x = f / self.merge;
-        self.amp * if f < self.merge { x.powf(-7.0 / 6.0) }
-        else if f < self.ring { x.powf(-2.0 / 3.0) }
-        else if f < self.cut {
-            let hw2 = self.sigma * self.sigma / 4.0;
-            (self.ring / self.merge).powf(-2.0 / 3.0) * hw2 / ((f - self.ring).powi(2) + hw2)
-        } else { 0.0 }
-    }
-}
-
 pub fn simulate_lisa(inp: &LisaInput) -> LisaResult {
     let zp = 1.0 + inp.z;
     let (m1, m2) = (inp.m1 * zp, inp.m2 * zp);
     let dl_gpc = crate::eor::comoving_mpc(inp.z) * zp / 1000.0;
-    let wave = PhenomA::new(m1, m2, dl_gpc * 3.086e25);
+    let wave = Signal::new(m1, m2, dl_gpc * 1000.0);
     let f_isco = 4397.0 / (m1 + m2);
     // Frequency when the mission starts, if merger ends it:
     // f0 = (5 / (256 T))^(3/8) (G Mc/c^3)^(-5/8) / pi.
@@ -116,10 +91,10 @@ pub fn simulate_lisa(inp: &LisaInput) -> LisaResult {
     };
     let mut header = [0.0f64; 32];
     header[0] = best_f; header[1] = best_asd;
-    header[2] = snr2(wave.cut).sqrt(); header[3] = f_isco;
+    header[2] = snr2(wave.end).sqrt(); header[3] = f_isco;
     header[4] = dl_gpc; header[5] = n as f64;
-    header[6] = snr2(f_isco.min(wave.cut)).sqrt(); // inspiral only
-    header[7] = f_start; header[8] = wave.ring;
+    header[6] = snr2(f_isco.min(wave.end)).sqrt(); // inspiral only
+    header[7] = f_start; header[8] = ringdown(m1, m2).map_or(0.0, |r| r.0);
     LisaResult { header, curve }
 }
 pub fn flat_lisa(r: &LisaResult) -> Vec<f64> {
@@ -131,6 +106,7 @@ pub fn flat_lisa(r: &LisaResult) -> Vec<f64> {
 pub fn validate_lisa() -> Vec<(String, f64, f64, bool)> {
     let r = simulate_lisa(&LisaInput::default());
     let near = simulate_lisa(&LisaInput { m1: 5e5, m2: 5e5, z: 1.0, years: 4.0 });
+    // SNR references: LALSuite's IMRPhenomD through the same noise curve.
     // Low-frequency limit is acceleration noise alone:
     // sqrt(40/3) 3e-15 (0.4 mHz/f) / (L (2 pi f)^2) at 0.1 mHz, ~ 4.6e-17.
     let lf = (s_instrument(1e-4)).sqrt();
@@ -139,10 +115,10 @@ pub fn validate_lisa() -> Vec<(String, f64, f64, bool)> {
         ("LISA best freq (mHz)".into(), r.header[0] * 1000.0, 8.0,
             (5.0..12.0).contains(&(r.header[0] * 1000.0))),
         ("LISA ASD at 0.1 mHz (1e-17/rtHz)".into(), lf * 1e17, 4.57, ok(lf, 4.57e-17, 0.05)),
-        ("LISA MBH SNR 1e5+1e5 z=3".into(), r.header[2], 800.0,
-            r.header[2] > r.header[6] && ok(r.header[2], 800.0, 0.1)),
-        ("LISA MBH SNR 5e5+5e5 z=1".into(), near.header[2], 6600.0,
-            ok(near.header[2], 6600.0, 0.1)),
+        ("LISA MBH SNR 1e5+1e5 z=3".into(), r.header[2], 652.6,
+            r.header[2] > r.header[6] && ok(r.header[2], 652.6, 0.1)),
+        ("LISA MBH SNR 5e5+5e5 z=1".into(), near.header[2], 5373.0,
+            ok(near.header[2], 5373.0, 0.1)),
         ("LISA d_L at z=3 (Gpc)".into(), r.header[4], 25.4, ok(r.header[4], 25.4, 0.01)),
         ("LISA f_ISCO redshifted (mHz)".into(), r.header[3] * 1000.0, 5.5,
             (r.header[3] * 1000.0 - 5.5).abs() < 0.1),

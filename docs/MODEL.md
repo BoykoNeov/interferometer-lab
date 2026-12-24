@@ -151,9 +151,9 @@ Högbom CLEAN → restored image + residual.
   refractive index at X_max, ring at tan(theta_c) x distance;
   geomagnetic and Askaryan fields add as vectors. Profile illustrative.
 - **LISA**: Robson+2019 instrument noise and galactic confusion (band
-  ends at 1 Hz), PhenomA amplitude, sky-averaged
+  ends at 1 Hz), the same PhenomB amplitude as LIGO, sky-averaged
   SNR^2 = 16/5 int |h|^2/S_n df, from the frequency at mission start.
-  1e5+1e5 Msun at z=3: SNR 800, 618 from the inspiral alone.
+  1e5+1e5 Msun at z=3: SNR 707 (PhenomD 653), 560 from the inspiral alone.
 - **Burst/glitch**: sine-Gaussian excess power vs chirp MF + chi2
   veto. **HI line cube**: rotating disk, moment maps, W50=348 vs
   346 km/s expected, horn/dip 2.2. **Solar Type II**: plasma drift
@@ -273,8 +273,8 @@ range = horizon/2.26 (sky/orientation average).
 - The matched filter gives signal and template the same Newtonian phase at
   all frequencies. The Fisher matrix takes phase information only below
   f_ISCO, so mass errors of heavy binaries are upper estimates.
-- LISA still uses the older PhenomA amplitude, which reads higher: 24%
-  above PhenomD for a GW150914-like binary in the LIGO band.
+- The same holds for LISA: within 11% of PhenomD up to about 4:1, but 57%
+  high at 1e6+1e5 Msun (z=1) and a factor 5.5 at 1e7+1e3.
 - GW150914 anchor is *optimal orientation at design sensitivity* (SNR ≈ 103);
   the real detectors at O1 sensitivity with antenna-pattern factors ~0.4–0.6
   recorded ≈ 19 (H1) / 13 (L1), network 24.

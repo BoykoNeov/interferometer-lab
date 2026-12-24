@@ -1001,7 +1001,7 @@ add({ id:"lisa", store:"LI", fn:"interf_lisa", tab:"LISA", group:"Gravitational 
       vlines:h[3] < 1 ? [{at:h[3],label:"last stable orbit"}] : []});
   },
   stats:({h}) => ({key:[["SNR",big(h[2]),"σ"],["SNR, inspiral only",big(h[6]),"σ"],["Luminosity distance",fmt(h[4],1),"Gpc"],["Most sensitive at",fmt(h[0]*1000,1),"mHz"]], more:[["Lowest noise",sci(h[1]),"/√Hz"],["Last stable orbit",num(h[3]*1000,3),"mHz"],["Ringdown",num(h[8]*1000,3),"mHz"],["Frequency at mission start",num(h[7]*1000,3),"mHz"]]}),
-  explain:({h}, s) => [`<b>SNR ${big(h[2])}</b> for ${sci(p10(s.lim1))} + ${sci(p10(s.lim2))} M☉ at z = ${fmt(s.liz,1)}, averaged over sky position and orientation. Redshift stretches the signal: detectors see masses ${fmt(1+s.liz,1)} times larger.`, `White-dwarf binaries in our Galaxy raise the noise between about 0.3 and 3 mHz. Pulsar timing covers nanohertz, LISA millihertz and LIGO around 100 Hz.`]});
+  explain:({h}, s) => [`<b>SNR ${big(h[2])}</b> for ${sci(p10(s.lim1))} + ${sci(p10(s.lim2))} M☉ at z = ${fmt(s.liz,1)}, averaged over sky position and orientation. Redshift stretches the signal: detectors see masses ${fmt(1+s.liz,1)} times larger.`, h[3] > 1 ? `<b>No merger in band.</b> This pair is light enough to leave LISA's band at 1 Hz while still spiralling in. Its new black hole rings at ${fmt(h[8],1)} Hz, in the gap between LISA and today's detectors on the ground.` : `<b>Merger and ringdown.</b> The inspiral up to the last stable orbit at ${num(h[3]*1000,3)} mHz gives SNR ${big(h[6])} of ${big(h[2])}. The rest comes from the merger and from the new black hole ringing at ${num(h[8]*1000,3)} mHz.${Math.abs(s.lim1-s.lim2) > Math.log10(5) ? " With masses this unequal the merger model reads high: by up to about 60% at 10 : 1, and several times over beyond 1000 : 1." : ""}`, `White-dwarf binaries in our Galaxy raise the noise between about 0.3 and 3 mHz. Pulsar timing covers nanohertz, LISA millihertz and LIGO around 100 Hz.`]});
 
 add({ id:"pta", store:"TT", fn:"interf_pta", tab:"Pulsar timing", group:"Gravitational waves", title:"Pulsar timing array",
   intro:"A gravitational-wave background nudges pulse arrival times from every pulsar. The nudges are correlated in a pattern that depends only on the angle between pulsars.",
@@ -1412,7 +1412,7 @@ const TOUR = [
   ["line","Milky Way-like","The two horns in the profile come from a flat rotation curve. Tilt the galaxy toward face-on and they merge."],
   ["eor","Avoid the wedge","Foregrounds fill the lower right. The cosmological signal is looked for above the solid line."],
   ["ligo","GW150914","Each colour is a different source of noise. Change the laser power and see two of them trade places."],
-  ["lisa","10⁵ + 10⁵ M☉, z = 3","The signal passes thousands of times above the noise, from most of the way across the observable Universe."],
+  ["lisa","10⁵ + 10⁵ M☉, z = 3","The signal stands hundreds of times above the noise, from most of the way across the observable Universe."],
   ["pta","NANOGrav 15 yr","Correlations between pulsars follow this curve only for gravitational waves."],
   ["pulsar","B0329+54","Bright patches are the pulsar twinkling. Turn off dedispersion to smear its pulse."],
   ["frb","Typical burst","Low frequencies arrive last. The size of the delay gives a distance."],

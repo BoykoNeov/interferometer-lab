@@ -177,8 +177,7 @@ fn plotted_faraday_peak_matches_reported_rm() {
 }
 
 /// SNR including merger and ringdown, against LALSuite's IMRPhenomD (no
-/// spin, same noise curve, 10 Hz to 2 kHz, 410 Mpc). PhenomA, which the
-/// LISA tab uses, is up to 30% off here. Stopping at the last stable
+/// spin, same noise curve, 10 Hz to 2 kHz, 410 Mpc). Stopping at the last stable
 /// orbit gave 68 for 36+29 and 46 for 100+100.
 #[test]
 fn merger_snr_matches_phenom_d() {
@@ -189,6 +188,22 @@ fn merger_snr_matches_phenom_d() {
     ] {
         let rho = snr(&LigoInput::default(), m1, m2, 410.0);
         assert!((rho / reference - 1.0f64).abs() < 0.12, "{m1}+{m2}: {rho} vs {reference}");
+    }
+}
+
+/// The same for LISA, at 4 yr. PhenomA, used before, was 20-23% high for
+/// equal heavy masses, 50% at 1e6+3e5 and 71% at 1e6+2e5.
+#[test]
+fn lisa_snr_matches_phenom_d() {
+    use interferometer::lisa::*;
+    for (m1, m2, z, reference, tol) in [
+        (1e3, 1e3, 0.2, 159.7, 0.02), (1e4, 1e4, 10.0, 60.6, 0.05), (1e5, 1e5, 3.0, 652.6, 0.1),
+        (5e5, 5e5, 1.0, 5373.1, 0.06), (1e6, 1e6, 1.0, 8560.0, 0.03), (1e7, 1e7, 1.0, 2295.0, 0.03),
+        (1e6, 3e5, 3.0, 1308.0, 0.03), (1e5, 2e4, 3.0, 304.3, 0.12), (1e5, 1e4, 1.0, 520.5, 0.06),
+        (1e6, 2e5, 1.0, 3191.1, 0.2),
+    ] {
+        let rho = simulate_lisa(&LisaInput { m1, m2, z, years: 4.0 }).header[2];
+        assert!((rho / reference - 1.0f64).abs() < tol, "{m1}+{m2} z={z}: {rho} vs {reference}");
     }
 }
 

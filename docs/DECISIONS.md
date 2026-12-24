@@ -117,7 +117,10 @@
 - **D38** Scenario links stay at v1. Values are clamped to the control's
   range and unknown keys are ignored, so old and damaged links are safe.
 - **D39** LIGO signals include merger and ringdown. PhenomB instead of the
-  PhenomA already in the LISA tab: against LALSuite's PhenomD, PhenomA was
+  PhenomA then in the LISA tab: against LALSuite's PhenomD, PhenomA was
   24% high for GW150914 and 80% at 10:1, PhenomB 7% and 38%. Neutron-star
   pairs keep the ISCO cutoff, so BNS ranges are unchanged. Reference values
   in the tests come from LALSuite, not from this code.
+- **D40** LISA uses the same PhenomB amplitude as LIGO; PhenomA is gone. Its
+  SNRs were 20-23% high for equal heavy masses (1e5+1e5 at z=3: 800, now
+  707, PhenomD 653) and 50% high at 1e6+3e5.
