@@ -776,7 +776,7 @@ pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {
         "GW150914-like SNR, optimal, design",
         r.header[19],
         96.7,
-        (r.header[19] / 96.7 - 1.0).abs() < 0.1,
+        (r.header[19] / 96.7 - 1.0).abs() < 0.01,
     );
     add("GW150914-like peak strain (1e-21)", r.header[9] * 1e21, 1.86,
         (r.header[9] / 1.86e-21 - 1.0).abs() < 0.03);

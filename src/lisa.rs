@@ -1,6 +1,6 @@
 //! LISA: millihertz GW sensitivity (Robson, Cornish & Liu 2019), galactic
 //! binary confusion foreground, massive black-hole merger SNR with a
-//! PhenomB inspiral-merger-ringdown amplitude (`binary::Signal`).
+//! PhenomD inspiral-merger-ringdown amplitude (`binary::Signal`).
 
 use crate::binary::{ringdown, Signal};
 use std::f64::consts::PI;
@@ -116,9 +116,9 @@ pub fn validate_lisa() -> Vec<(String, f64, f64, bool)> {
             (5.0..12.0).contains(&(r.header[0] * 1000.0))),
         ("LISA ASD at 0.1 mHz (1e-17/rtHz)".into(), lf * 1e17, 4.57, ok(lf, 4.57e-17, 0.05)),
         ("LISA MBH SNR 1e5+1e5 z=3".into(), r.header[2], 652.6,
-            r.header[2] > r.header[6] && ok(r.header[2], 652.6, 0.1)),
+            r.header[2] > r.header[6] && ok(r.header[2], 652.6, 0.01)),
         ("LISA MBH SNR 5e5+5e5 z=1".into(), near.header[2], 5373.0,
-            ok(near.header[2], 5373.0, 0.1)),
+            ok(near.header[2], 5373.0, 0.01)),
         ("LISA d_L at z=3 (Gpc)".into(), r.header[4], 25.4, ok(r.header[4], 25.4, 0.01)),
         ("LISA f_ISCO redshifted (mHz)".into(), r.header[3] * 1000.0, 5.5,
             (r.header[3] * 1000.0 - 5.5).abs() < 0.1),

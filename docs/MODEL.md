@@ -157,9 +157,9 @@ Högbom CLEAN → restored image + residual.
   refractive index at X_max, ring at tan(theta_c) x distance;
   geomagnetic and Askaryan fields add as vectors. Profile illustrative.
 - **LISA**: Robson+2019 instrument noise and galactic confusion (band
-  ends at 1 Hz), the same PhenomB amplitude as LIGO, sky-averaged
+  ends at 1 Hz), the same PhenomD amplitude as LIGO, sky-averaged
   SNR^2 = 16/5 int |h|^2/S_n df, from the frequency at mission start.
-  1e5+1e5 Msun at z=3: SNR 707 (PhenomD 653), 560 from the inspiral alone.
+  1e5+1e5 Msun at z=3: SNR 653, 513 from the inspiral alone.
 - **Burst/glitch**: sine-Gaussian excess power vs chirp MF + chi2
   veto. **HI line cube**: rotating disk, moment maps, W50=348 vs
   346 km/s expected, horn/dip 2.2. **Solar Type II**: plasma drift
@@ -259,29 +259,31 @@ range = horizon/2.26 (sky/orientation average).
 
 - *Two neutron stars* (both below 3 M☉): Newtonian inspiral
   |h̃(f)| = √(5/24) π^(−2/3) (Gℳ/c³)^(5/6) (c/D) f^(−7/6) up to f_ISCO.
-- *Black holes*: PhenomB inspiral-merger-ringdown amplitude without spin
-  (Ajith et al. 2011). GW150914-like at design: SNR 103, of which 62 from
-  the inspiral up to f_ISCO. Checked against LALSuite's IMRPhenomD with the
-  same noise curve: within 11% up to 4:1 (GW150914-like 97).
+- *Black holes*: PhenomD inspiral-merger-ringdown amplitude without spin
+  (Khan et al. 2016). GW150914-like at design: SNR 97, of which 56 from
+  the inspiral up to f_ISCO. Checked against LALSuite's IMRPhenomD:
+  amplitude within 0.5% at 40 points up to 100:1, SNR within 1% for LIGO,
+  Virgo, KAGRA and LISA. This confirms the implementation, not the model.
 - *Waveform plot*: Newtonian chirp that bends over to the peak frequency
   and strain of numerical relativity at t = 0, then the l = m = 2 mode of
-  the remnant (spin and mass from fits, frequency and decay time from Berti
-  et al. 2006). GW150914-like: peak 1.85e-21, 274 Hz, 3.7 ms; SEOBNRv4
+  the remnant (spin and mass from Khan et al. 2016,
+  frequency and decay time fitted to tabulated Kerr modes).
+  GW150914-like: peak 1.85e-21, 273 Hz, 3.7 ms; SEOBNRv4
   gives 1.86e-21, 273 Hz, 3.8 ms.
 
 ### Known limitations
 - Component shapes are power-law caricatures, not the full aLIGO noise model
   (no violin modes, no Newtonian/gravity-gradient noise).
-- Black holes have no spin. PhenomB reads high for unequal masses: 38% at
-  60+6 M☉ and a factor 2 at 100+3 M☉ compared with PhenomD.
+- Black holes have no spin. PhenomD was fitted to numerical relativity
+  up to 18:1; more unequal pairs are extrapolated, in LISA up to 10^4:1.
+  A neutron star falling into a black hole is treated as a black hole: no
+  tides, no disruption.
 - Masses are used as detector-frame masses at every distance: multiply by
   1+z yourself for distant sources.
 - The matched filter gives signal and template the same Newtonian phase at
   all frequencies. The Fisher matrix takes phase information only below
   f_ISCO, so mass errors of heavy binaries are upper estimates.
-- The same holds for LISA: within 11% of PhenomD up to about 4:1, but 57%
-  high at 1e6+1e5 Msun (z=1) and a factor 5.5 at 1e7+1e3.
-- GW150914 anchor is *optimal orientation at design sensitivity* (SNR ≈ 103);
+- GW150914 anchor is *optimal orientation at design sensitivity* (SNR ≈ 97);
   the real detectors at O1 sensitivity with antenna-pattern factors ~0.4–0.6
   recorded ≈ 19 (H1) / 13 (L1), network 24.
 
@@ -289,9 +291,9 @@ range = horizon/2.26 (sky/orientation average).
   quadrature: shot PSD x[(1-eta)e^-2r+eta], radiation pressure
   anti-squeezed x[(1-eta)e^+2r+eta]. Frequency-dependent (filter
   cavity): both get the squeezed factor. At design, 10 dB / 10% loss:
-  FD BNS range 193 -> 240 Mpc (+24%), GW150914-like SNR 103 -> 127;
-  phase-only range 210 Mpc, GW150914-like SNR 103 -> 111, but its
-  inspiral part 62 -> 45, and 100+100 Msun 220 -> 179 (heavy
+  FD BNS range 193 -> 240 Mpc (+24%), GW150914-like SNR 97 -> 121;
+  phase-only range 210 Mpc, GW150914-like SNR 97 -> 106, but its
+  inspiral part 56 -> 40, and 100+100 Msun 215 -> 176 (heavy
   binaries live at low f where anti-squeezing hurts) — the O3->O4
   lesson. Loss caps it: 15 dB injected at 10% loss = 8.9 dB effective,
   range 249 Mpc, barely past 10 dB injected. Era presets carry

@@ -129,3 +129,9 @@
   noise and cryogenic optics do not fit its scalings. One control switches
   both between design and early runs; the O1 and O3 presets pick early
   runs. The LIGO sliders no longer change them.
+- **D42** PhenomD replaces PhenomB for LIGO and LISA (supersedes the model
+  choice in D39 and D40). PhenomB was 7% high for GW150914, 38% at 10:1 and
+  a factor 5.5 at 1e4:1. Only the amplitude is used, with the published fits
+  collapsed to zero spin: three numbers per coefficient. The remnant's spin,
+  mass and mode now come from the same paper, and the ringdown shown in the
+  waveform plot uses them too.

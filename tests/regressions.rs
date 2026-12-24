@@ -1,7 +1,7 @@
 //! One test per physics bug fixed in the 0.26 review, each comparing the
 //! model with a number that does not come from the model itself.
 
-use interferometer::binary::{ringdown, waveform};
+use interferometer::binary::{ringdown, waveform, Signal};
 use interferometer::frb::{simulate_frb, FrbInput};
 use interferometer::ligo::{detector_snr, f_isco, simulate_ligo, snr, LigoInput};
 use interferometer::{simulate_radio, RadioInput, N};
@@ -185,25 +185,46 @@ fn merger_snr_matches_phenom_d() {
         (5.0, 5.0, 22.9), (10.0, 10.0, 38.5), (10.0, 1.4, 16.0), (20.0, 5.0, 34.2),
         (30.0, 10.0, 52.5), (36.0, 29.0, 96.7), (50.0, 50.0, 141.7),
         (100.0, 50.0, 162.1), (100.0, 100.0, 214.7),
+        (60.0, 6.0, 38.51), (100.0, 3.0, 20.46), (100.0, 1.0, 10.70),
     ] {
         let rho = snr(&LigoInput::default(), m1, m2, 410.0);
-        assert!((rho / reference - 1.0f64).abs() < 0.12, "{m1}+{m2}: {rho} vs {reference}");
+        assert!((rho / reference - 1.0f64).abs() < 0.01, "{m1}+{m2}: {rho} vs {reference}");
     }
 }
 
-/// The same for LISA, at 4 yr. PhenomA, used before, was 20-23% high for
-/// equal heavy masses, 50% at 1e6+3e5 and 71% at 1e6+2e5.
+/// The same for LISA, at 4 yr.
 #[test]
 fn lisa_snr_matches_phenom_d() {
     use interferometer::lisa::*;
-    for (m1, m2, z, reference, tol) in [
-        (1e3, 1e3, 0.2, 159.7, 0.02), (1e4, 1e4, 10.0, 60.6, 0.05), (1e5, 1e5, 3.0, 652.6, 0.1),
-        (5e5, 5e5, 1.0, 5373.1, 0.06), (1e6, 1e6, 1.0, 8560.0, 0.03), (1e7, 1e7, 1.0, 2295.0, 0.03),
-        (1e6, 3e5, 3.0, 1308.0, 0.03), (1e5, 2e4, 3.0, 304.3, 0.12), (1e5, 1e4, 1.0, 520.5, 0.06),
-        (1e6, 2e5, 1.0, 3191.1, 0.2),
+    for (m1, m2, z, reference) in [
+        (1e3, 1e3, 0.2, 159.7), (1e4, 1e4, 10.0, 60.6), (1e5, 1e5, 3.0, 652.6),
+        (5e5, 5e5, 1.0, 5373.1), (1e6, 1e6, 1.0, 8560.0), (1e7, 1e7, 1.0, 2295.0),
+        (1e6, 3e5, 3.0, 1308.0), (1e5, 2e4, 3.0, 304.3), (1e5, 1e4, 1.0, 520.5),
+        (1e6, 2e5, 1.0, 3191.1), (1e6, 1e5, 1.0, 1761.9), (1e7, 1e3, 1.0, 8.6),
     ] {
         let rho = simulate_lisa(&LisaInput { m1, m2, z, years: 4.0 }).header[2];
-        assert!((rho / reference - 1.0f64).abs() < tol, "{m1}+{m2} z={z}: {rho} vs {reference}");
+        assert!((rho / reference - 1.0f64).abs() < 0.01, "{m1}+{m2} z={z}: {rho} vs {reference}");
+    }
+}
+
+/// |h(f)| point by point against LALSuite's IMRPhenomD, 410 Mpc, no spin,
+/// in every part of the model (G M f / c^3 from 0.003 to 0.12).
+#[test]
+fn amplitude_matches_phenom_d() {
+    const X: [f64; 8] = [0.003, 0.010, 0.0139, 0.03, 0.05, 0.07, 0.09, 0.12];
+    for (m1, m2, h) in [
+        (36.0, 29.0, [2.15572e-22, 4.80803e-23, 3.09826e-23, 1.16768e-23, 7.75066e-24, 6.38491e-24, 3.47334e-24, 1.44372e-25]),
+        (30.0, 10.0, [7.06032e-23, 1.54227e-23, 9.75076e-24, 3.46480e-24, 2.27158e-24, 1.74295e-24, 4.45568e-25, 1.95718e-26]),
+        (60.0, 6.0, [1.25801e-22, 2.65390e-23, 1.60439e-23, 4.40995e-24, 2.67148e-24, 1.28956e-24, 1.65952e-25, 9.53282e-27]),
+        (100.0, 3.0, [1.77745e-22, 3.68599e-23, 2.16267e-23, 4.44580e-24, 2.36650e-24, 7.91816e-25, 9.30914e-26, 5.79891e-27]),
+        (100.0, 1.0, [1.00332e-22, 2.06888e-23, 1.20015e-23, 2.11536e-24, 1.02557e-24, 3.02130e-25, 3.50281e-26, 2.22300e-27]),
+    ] {
+        let signal = Signal::new(m1, m2, 410.0);
+        for (x, reference) in X.iter().zip(h) {
+            let ratio = signal.h(x / ((m1 + m2) * 4.925_491e-6)) / reference;
+            println!("{m1}+{m2} {x}: {ratio:.5}");
+            assert!((ratio - 1.0).abs() < 0.005, "{m1}+{m2} at {x}: {ratio}");
+        }
     }
 }
 
@@ -266,8 +287,8 @@ fn virgo_and_kagra_match_published_curves() {
         let inp = LigoInput { vk_early, ..Default::default() };
         for (m1, m2, d, reference, tol) in [
             (1.4, 1.4, 100.0, bns, 0.01),
-            (36.0, 29.0, 410.0, bbh, 0.09),
-            (80.0, 80.0, 1000.0, heavy, 0.05),
+            (36.0, 29.0, 410.0, bbh, 0.01),
+            (80.0, 80.0, 1000.0, heavy, 0.01),
         ] {
             let ratio = detector_snr(det, &inp, m1, m2, d) / reference;
             assert!((ratio - 1.0).abs() < tol, "{det} {vk_early} {m1}+{m2}: {ratio}");
