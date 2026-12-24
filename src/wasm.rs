@@ -100,6 +100,7 @@ pub extern "C" fn interf_ligo(
     omega_log10: f64, stoch_years: f64, stoch_pair: f64,
     mf_ratio: f64, mf_inject: f64, bank_n: f64,
     burst_amp: f64, burst_f0: f64, burst_q: f64, vk_early: f64,
+    spin1: f64, spin2: f64,
 ) -> *const f64 {
     let inp = LigoInput {
         arm_km,
@@ -110,6 +111,8 @@ pub extern "C" fn interf_ligo(
         seismic_iso,
         m1,
         m2,
+        spin1,
+        spin2,
         distance_mpc,
         squeeze_db,
         squeeze_mode,
@@ -218,7 +221,8 @@ pub extern "C" fn interf_shower(log_e: f64, zenith_deg: f64, xmax: f64,
         &crate::shower::ShowerInput { log_e, zenith_deg, xmax, b_angle_deg })))
 }
 #[no_mangle]
-pub extern "C" fn interf_lisa(m1: f64, m2: f64, z: f64, years: f64) -> *const f64 {
+pub extern "C" fn interf_lisa(m1: f64, m2: f64, z: f64, years: f64,
+    spin1: f64, spin2: f64) -> *const f64 {
     store(crate::lisa::flat_lisa(&crate::lisa::simulate_lisa(
-        &crate::lisa::LisaInput { m1, m2, z, years })))
+        &crate::lisa::LisaInput { m1, m2, spin1, spin2, z, years })))
 }

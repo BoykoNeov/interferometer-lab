@@ -9,7 +9,7 @@
 //! PSD. Virgo and KAGRA use published noise curves instead of the budget.
 //! See docs/MODEL.md for formulas and caveats.
 
-use crate::binary::{ringdown, time_from, waveform, Signal};
+use crate::binary::{last_stable_orbit, ringdown, time_from, waveform, Binary, Signal};
 use std::f64::consts::PI;
 
 const G: f64 = 6.674_30e-11;
@@ -40,6 +40,8 @@ pub struct LigoInput {
     pub seismic_iso: f64,   // relative seismic isolation (1 = aLIGO, >1 better)
     pub m1: f64,            // solar masses
     pub m2: f64,
+    pub spin1: f64,         // along the orbital axis, -1..1; neutron-star pairs ignore it
+    pub spin2: f64,
     pub distance_mpc: f64,
     pub squeeze_db: f64,    // injected squeezing, dB (0 = none)
     pub squeeze_mode: f64,  // 0 = fixed phase quadrature, 1 = frequency-dependent
@@ -72,6 +74,8 @@ impl Default for LigoInput {
             seismic_iso: 1.0,
             m1: 36.0,
             m2: 29.0,
+            spin1: 0.0,
+            spin2: 0.0,
             distance_mpc: 410.0,
             squeeze_db: 0.0,
             squeeze_mode: 1.0,
@@ -92,6 +96,12 @@ impl Default for LigoInput {
             burst_f0: 150.0,
             burst_q: 9.0,
         }
+    }
+}
+
+impl LigoInput {
+    pub fn binary(&self) -> Binary {
+        Binary::new(self.m1, self.m2).spinning(self.spin1, self.spin2)
     }
 }
 
@@ -189,13 +199,13 @@ pub fn f_isco(m_total: f64) -> f64 {
 
 /// SNR (single detector, optimal orientation) for a binary at
 /// distance_mpc: the whole signal from 10 Hz against the model PSD.
-pub fn snr(inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
-    detector_snr(0, inp, m1, m2, distance_mpc)
+pub fn snr(inp: &LigoInput, b: Binary, distance_mpc: f64) -> f64 {
+    detector_snr(0, inp, b, distance_mpc)
 }
 
 /// The same in detector `det` of the network.
-pub fn detector_snr(det: usize, inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
-    let signal = Signal::new(m1, m2, distance_mpc);
+pub fn detector_snr(det: usize, inp: &LigoInput, b: Binary, distance_mpc: f64) -> f64 {
+    let signal = Signal::new(b, distance_mpc);
     snr_up_to(det, inp, &signal, signal.end)
 }
 
@@ -224,7 +234,7 @@ fn snr_up_to(det: usize, inp: &LigoInput, signal: &Signal, f_hi: f64) -> f64 {
 
 /// SNR^2-weighted rms frequency spread of the signal, Hz.
 fn effective_bandwidth(det: usize, inp: &LigoInput) -> f64 {
-    let signal = Signal::new(inp.m1, inp.m2, inp.distance_mpc);
+    let signal = Signal::new(inp.binary(), inp.distance_mpc);
     let f_hi = signal.end.clamp(11.0, 2000.0);
     let (mut s0, mut s1, mut s2) = (0.0, 0.0, 0.0);
     for i in 0..400 {
@@ -250,7 +260,7 @@ pub struct LigoResult {
 }
 
 pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
-    let signal = Signal::new(inp.m1, inp.m2, inp.distance_mpc);
+    let signal = Signal::new(inp.binary(), inp.distance_mpc);
     let n_asd = 220;
     let mut asd = Vec::with_capacity(n_asd);
     let (mut min_asd, mut f_min) = (f64::MAX, 0.0);
@@ -267,15 +277,16 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     }
     let mc = chirp_mass(inp.m1, inp.m2);
     let mtot = inp.m1 + inp.m2;
-    let snr_here = snr(inp, inp.m1, inp.m2, inp.distance_mpc);
+    let snr_here = snr(inp, inp.binary(), inp.distance_mpc);
     // Horizon: distance where SNR = 8 (optimal orientation); range = /2.26
     // (average over sky position and orientation).
     let horizon = inp.distance_mpc * snr_here / 8.0;
-    let bns_snr_100 = snr(inp, 1.4, 1.4, 100.0);
+    let bns = Binary::new(1.4, 1.4);
+    let bns_snr_100 = snr(inp, bns, 100.0);
     let bns_horizon = 100.0 * bns_snr_100 / 8.0;
     let bns_range = bns_horizon / 2.26;
 
-    let wave = waveform(inp.m1, inp.m2, inp.distance_mpc);
+    let wave = waveform(inp.binary(), inp.distance_mpc);
     let h_peak = wave.iter().fold(0.0f64, |m, w| m.max(w[1].abs()));
 
     let mut header = [0.0f64; 68];
@@ -287,7 +298,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     header[5] = snr_here;
     header[6] = mc;
     header[7] = mtot;
-    header[8] = f_isco(mtot);
+    header[8] = last_stable_orbit(inp.binary());
     header[9] = h_peak;
     header[10] = time_from(20.0, t_sun(mc)); // s from 20 Hz to merger
     header[11] = inp.power_w * 6.0; // circulating arm power, kW (gain ~6000)
@@ -298,8 +309,9 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     header[16] = asd_components(10.0, inp)[0];
     header[17] = asd.len() as f64;
     header[18] = wave.len() as f64;
-    header[19] = snr(inp, 36.0, 29.0, 410.0); // GW150914-like reference
-    header[20] = ringdown(inp.m1, inp.m2).map_or(0.0, |r| r.0); // Hz, 0 = none
+    header[19] = snr(inp, Binary::new(36.0, 29.0), 410.0); // GW150914-like reference
+    // Ringdown, Hz, and spin of the black hole left behind; 0 = none.
+    (header[20], header[66]) = ringdown(inp.binary()).map_or((0.0, 0.0), |r| (r.0, r.2));
     // Squeezing bookkeeping: effective dB after loss, and BNS range
     // gain against the same detector with squeezing off.
     let eta = (inp.squeeze_loss_pct / 100.0).clamp(0.0, 0.95);
@@ -307,7 +319,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     let sq = (1.0 - eta) / e2r + eta;
     header[21] = -10.0 * sq.log10(); // effective squeezing, dB
     let nosq = LigoInput { squeeze_db: 0.0, ..inp.clone() };
-    let bns_range_nosq = 100.0 * snr(&nosq, 1.4, 1.4, 100.0) / 8.0 / 2.26;
+    let bns_range_nosq = 100.0 * snr(&nosq, bns, 100.0) / 8.0 / 2.26;
     header[22] = bns_range_nosq;
     header[23] = if bns_range_nosq > 0.0 {
         (bns_range / bns_range_nosq - 1.0) * 100.0
@@ -470,7 +482,8 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         // ln eta) of a 1PN inspiral h ~ Mc^(5/6)/D f^-7/6 exp(i psi),
         // psi = 3/128 x^-5/3 [1 + (20/9)(743/336 + 11/4 eta) y^2/3],
         // x = pi G Mc f/c^3, y = pi G M f/c^3 = x eta^-3/5.
-        // The phase formula fails past the last stable orbit, so there
+        // The phase formula, without spin, fails past the last stable orbit
+        // of a pair without spin, so there
         // the signal only counts toward the distance.
         {
             let eta = inp.m1 * inp.m2 / (inp.m1 + inp.m2).powi(2);
@@ -528,12 +541,12 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         }
     }
 
-    header[63] = snr_up_to(0, inp, &signal, f_isco(mtot)); // inspiral only
+    header[63] = snr_up_to(0, inp, &signal, header[8]); // inspiral only
     header[60] = effective_bandwidth(0, inp);
     header[61] = orf.len() as f64;
     header[62] = mf_series.len() as f64;
     for (k, det) in [(64, 2), (65, 3)] {
-        header[k] = detector_snr(det, inp, 1.4, 1.4, 100.0) * 100.0 / 8.0 / 2.26; // BNS range, Mpc
+        header[k] = detector_snr(det, inp, bns, 100.0) * 100.0 / 8.0 / 2.26; // BNS range, Mpc
     }
 
     LigoResult { header, asd, wave, sky_grid: net.5, orf, mf_series }
@@ -672,7 +685,7 @@ fn network_stats(inp: &LigoInput)
     let tensors: Vec<_> = (0..5).map(detector_tensor).collect();
     // Each detector's best-case SNR and bandwidth in its own noise.
     let snr_opt: [f64; 5] = std::array::from_fn(|i|
-        if i < ndet { detector_snr(i, inp, inp.m1, inp.m2, inp.distance_mpc) } else { 0.0 });
+        if i < ndet { detector_snr(i, inp, inp.binary(), inp.distance_mpc) } else { 0.0 });
     let sigma_f: [f64; 5] = std::array::from_fn(|i|
         if i < ndet { effective_bandwidth(i, inp) } else { 0.0 });
     let mut factors = [0.0; 5];

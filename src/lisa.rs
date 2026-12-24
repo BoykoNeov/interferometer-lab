@@ -2,16 +2,17 @@
 //! binary confusion foreground, massive black-hole merger SNR with a
 //! PhenomD inspiral-merger-ringdown amplitude (`binary::Signal`).
 
-use crate::binary::{ringdown, Signal};
+use crate::binary::{last_stable_orbit, ringdown, Binary, Signal};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
 pub struct LisaInput {
     pub m1: f64, pub m2: f64,     // source-frame solar masses (massive BH)
+    pub spin1: f64, pub spin2: f64, // along the orbital axis, -1..1
     pub z: f64, pub years: f64,
 }
 impl Default for LisaInput {
-    fn default() -> Self { LisaInput { m1: 1e5, m2: 1e5, z: 3.0, years: 4.0 } }
+    fn default() -> Self { LisaInput { m1: 1e5, m2: 1e5, spin1: 0.0, spin2: 0.0, z: 3.0, years: 4.0 } }
 }
 /// Rows of `curve`: f (Hz), total sqrt(S_n), instrument-only sqrt(S_n),
 /// binary track sqrt(16/5 f) |h~| (0 outside its band). SNR^2 is the
@@ -55,9 +56,10 @@ fn s_confusion(f: f64, years: f64) -> f64 {
 pub fn simulate_lisa(inp: &LisaInput) -> LisaResult {
     let zp = 1.0 + inp.z;
     let (m1, m2) = (inp.m1 * zp, inp.m2 * zp);
+    let binary = Binary::new(m1, m2).spinning(inp.spin1, inp.spin2);
     let dl_gpc = crate::eor::comoving_mpc(inp.z) * zp / 1000.0;
-    let wave = Signal::new(m1, m2, dl_gpc * 1000.0);
-    let f_isco = 4397.0 / (m1 + m2);
+    let wave = Signal::new(binary, dl_gpc * 1000.0);
+    let f_isco = last_stable_orbit(binary);
     // Frequency when the mission starts, if merger ends it:
     // f0 = (5 / (256 T))^(3/8) (G Mc/c^3)^(-5/8) / pi.
     let tc = (m1 * m2).powf(0.6) / (m1 + m2).powf(0.2) * 4.925_491e-6;
@@ -94,7 +96,7 @@ pub fn simulate_lisa(inp: &LisaInput) -> LisaResult {
     header[2] = snr2(wave.end).sqrt(); header[3] = f_isco;
     header[4] = dl_gpc; header[5] = n as f64;
     header[6] = snr2(f_isco.min(wave.end)).sqrt(); // inspiral only
-    header[7] = f_start; header[8] = ringdown(m1, m2).map_or(0.0, |r| r.0);
+    header[7] = f_start; (header[8], header[9]) = ringdown(binary).map_or((0.0, 0.0), |r| (r.0, r.2));
     LisaResult { header, curve }
 }
 pub fn flat_lisa(r: &LisaResult) -> Vec<f64> {
@@ -105,7 +107,7 @@ pub fn flat_lisa(r: &LisaResult) -> Vec<f64> {
 }
 pub fn validate_lisa() -> Vec<(String, f64, f64, bool)> {
     let r = simulate_lisa(&LisaInput::default());
-    let near = simulate_lisa(&LisaInput { m1: 5e5, m2: 5e5, z: 1.0, years: 4.0 });
+    let near = simulate_lisa(&LisaInput { m1: 5e5, m2: 5e5, z: 1.0, ..Default::default() });
     // SNR references: LALSuite's IMRPhenomD through the same noise curve.
     // Low-frequency limit is acceleration noise alone:
     // sqrt(40/3) 3e-15 (0.4 mHz/f) / (L (2 pi f)^2) at 0.1 mHz, ~ 4.6e-17.

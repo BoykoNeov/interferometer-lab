@@ -135,3 +135,9 @@
   collapsed to zero spin: three numbers per coefficient. The remnant's spin,
   mass and mode now come from the same paper, and the ringdown shown in the
   waveform plot uses them too.
+- **D43** Spins along the orbital axis for LIGO and LISA, one slider per
+  black hole. PhenomD's full coefficient table replaces the zero-spin
+  collapse of D42; without spin the results are the same. The sliders stop
+  at 0.95 because the waveform-peak fits were checked to there. The
+  "inspiral only" SNR now ends at the Kerr orbit, since spin moves it. The
+  phases used by the matched filter and the Fisher matrix stay spinless.

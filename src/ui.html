@@ -864,6 +864,21 @@ add({ id:"eor", store:"E", fn:"interf_eor", tab:"21 cm cosmology", group:"Imagin
     s.subtract ? `<b>Subtraction</b> removes most foreground power and lets leakage near the wedge drop below the signal. Real subtraction also risks removing signal, which this model leaves out.` : `<b>Avoidance</b> uses only the window, giving ${fmt(h[4],1)}σ after ${big(p10(s.ehours))} h. Noise power falls as 1/t.`]});
 
 const PROTON = 8.4e-16;
+/* Spins along the orbital axis, shared by LIGO and LISA. */
+const SPIN = v => Math.abs(v) < 1e-9 ? "0" : (v > 0 ? "+" : "−")+fmt(Math.abs(v),2);
+function mergerLimits(m1, m2, s1, s2){
+  const q = Math.max(m1,m2)/Math.min(m1,m2), out = [];
+  if(q > 18.01) out.push("mass ratios up to 18 : 1");
+  if(q > 1.01 && Math.max(Math.abs(s1),Math.abs(s2)) > .851) out.push("spins up to 0.85 for unequal masses");
+  return out.length ? `The model was fitted to simulations with ${out.join(" and ")}. This pair lies outside, so take the merger as an estimate.` : "";
+}
+function spinText(s1, s2, end){
+  if(!s1 && !s2) return `<b>Spin.</b> Neither black hole spins here, but the orbit's own rotation leaves the merged one with spin ${fmt(end,2)}.`;
+  const what = s1 >= 0 && s2 >= 0 ? "Turning the same way as the orbit lets the pair spiral closer before it merges, so the signal reaches higher frequencies and gets louder."
+    : s1 <= 0 && s2 <= 0 ? "Turning against the orbit makes the pair merge from farther apart, so the signal ends at lower frequencies and is quieter."
+    : "One spin follows the orbit and the other opposes it, so their effects partly cancel. The heavier black hole counts more.";
+  return `<b>Spin.</b> ${what} The merged black hole has spin ${end < 0 ? "−" : ""}${fmt(Math.abs(end),2)}${end > .8 ? " and rings at a higher, longer-lasting tone" : ""}.`;
+}
 add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational waves", title:"Laser interferometer noise and detections",
   intro:"A passing gravitational wave changes the arm lengths by far less than a proton's width. Different noise dominates at each frequency, and together they set how far the detector can see.",
   presets:[["Detector", [
@@ -874,10 +889,11 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
     ["Voyager","Cryogenic mirrors",{arm:Math.log10(4),power:Math.log10(200),mass:200,temp:123,coat:Math.log10(.3),seis:Math.log10(2),sqdb:10,sqmode:1,sqloss:5,vk:0}],
     ["Cosmic Explorer","40 km arms",{arm:Math.log10(40),power:Math.log10(125),mass:100,temp:293,coat:Math.log10(.5),seis:Math.log10(1.5),sqdb:10,sqmode:1,sqloss:5,vk:0}],
   ],true],["Source", [
-    ["GW150914","36 + 29 M☉ at 410 Mpc",{m1:36,m2:29,dist:Math.log10(410)}],
-    ["GW170817","Neutron stars at 40 Mpc",{m1:1.46,m2:1.27,dist:Math.log10(40)}],
-    ["1.4 + 1.4 M☉","Neutron stars at 100 Mpc",{m1:1.4,m2:1.4,dist:2}],
-    ["NS–BH","10 + 1.4 M☉ at 300 Mpc",{m1:10,m2:1.4,dist:Math.log10(300)}],
+    ["GW150914","36 + 29 M☉ at 410 Mpc",{m1:36,m2:29,dist:Math.log10(410),sp1:0,sp2:0}],
+    ["Fast spins","GW150914 masses, both spins 0.8 along the orbit",{m1:36,m2:29,dist:Math.log10(410),sp1:.8,sp2:.8}],
+    ["GW170817","Neutron stars at 40 Mpc",{m1:1.46,m2:1.27,dist:Math.log10(40),sp1:0,sp2:0}],
+    ["1.4 + 1.4 M☉","Neutron stars at 100 Mpc",{m1:1.4,m2:1.4,dist:2,sp1:0,sp2:0}],
+    ["NS–BH","10 + 1.4 M☉ at 300 Mpc",{m1:10,m2:1.4,dist:Math.log10(300),sp1:0,sp2:0}],
   ],true]],
   controls:[
     {group:"Detector", open:true},
@@ -890,6 +906,8 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
     {group:"Binary", open:true},
     {key:"m1", label:"Mass 1", min:1, max:100, step:.1, val:36, fmt:uni("M☉",1)},
     {key:"m2", label:"Mass 2", min:1, max:100, step:.1, val:29, fmt:uni("M☉",1)},
+    {key:"sp1", label:"Spin 1", min:-.95, max:.95, step:.05, val:0, fmt:SPIN, help:"How fast the black hole turns, as a fraction of the most it can. Positive: the same way as the orbit. Negative: against it. Ignored for two neutron stars."},
+    {key:"sp2", label:"Spin 2", min:-.95, max:.95, step:.05, val:0, fmt:SPIN},
     {key:"dist", label:"Distance", min:1, max:3.7, step:.01, val:Math.log10(410), fmt:v => fmt(p10(v),0)+" Mpc"},
     {group:"Squeezed light"},
     {key:"sqdb", label:"Injected squeezing", min:0, max:15, step:.5, val:0, fmt:uni("dB",1)},
@@ -917,7 +935,7 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
   ],
   args:[["arm",s=>p10(s.arm)],["power",s=>p10(s.power)],["mass",s=>s.mass],["temp",s=>s.temp],["coat",s=>p10(s.coat)],["seis",s=>p10(s.seis)],["m1",s=>s.m1],["m2",s=>s.m2],["dist",s=>p10(s.dist)],
     ["sqdb",s=>s.sqdb],["sqmode",s=>s.sqmode],["sqloss",s=>s.sqloss],["net",s=>s.net],["srclat",s=>s.srclat],["srclon",s=>s.srclon],["psi",s=>s.psi],["iota",s=>s.iota],
-    ["omega",s=>s.omega],["stochy",s=>s.stochy],["pair",s=>s.pair],["mfratio",s=>s.mfratio],["mfinject",s=>s.mfinject],["bank",s=>s.bank],["burstamp",s=>s.burstamp],["burstf0",s=>s.burstf0],["burstq",s=>s.burstq],["vk",s=>s.vk]],
+    ["omega",s=>s.omega],["stochy",s=>s.stochy],["pair",s=>s.pair],["mfratio",s=>s.mfratio],["mfinject",s=>s.mfinject],["bank",s=>s.bank],["burstamp",s=>s.burstamp],["burstf0",s=>s.burstf0],["burstq",s=>s.burstq],["vk",s=>s.vk],["spin1",s=>s.sp1],["spin2",s=>s.sp2]],
   figs:[
     ["asd","Noise budget and signal","The signal line is scaled so that its height above the noise shows where the SNR comes from."],
     ["wave","Waveform","The last cycles, for a source directly overhead and face-on. Black holes merge and ring down; neutron stars stop where tides take over.","half"],
@@ -968,7 +986,7 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
   stats({h}, s){
     const ring = h[27] > 5000, key = [["SNR, one detector",fmt(h[5],1),"best orientation"],["Network SNR",fmt(h[26],1),`${h[25]} detector${h[25] > 1 ? "s" : ""}`],["Sky area, 90%",ring ? "ring" : num(h[27],2),ring ? "timing only" : "deg²"],["Neutron-star range, LIGO",fmt(h[4],0),"Mpc"],["Lowest noise",sci(h[0]),"/√Hz"]];
     if(s.sqdb > .1) key.push(["Range from squeezing",(h[23] >= 0 ? "+" : "")+fmt(h[23],1),"%"]);
-    return {key, more:[["Neutron-star range, Virgo",fmt(h[64],0),"Mpc"],["Neutron-star range, KAGRA",fmt(h[65],0),"Mpc"],["Neutron-star horizon",fmt(h[3],0),"Mpc"],["Chirp mass",fmt(h[6],2),"M☉"],["SNR, inspiral only",fmt(h[63],1),""],["Last stable orbit",fmt(h[8],0),"Hz"],["Ringdown",h[20] ? fmt(h[20],0) : "–",h[20] ? "Hz" : ""],["Time from 20 Hz",num(h[10],3),"s"],["Peak strain",sci(h[9]),""],["Displacement noise",sci(h[15]),"m/√Hz"],["Arm power",fmt(h[11],0),"kW"],["Effective squeezing",fmt(h[21],1),"dB"],
+    return {key, more:[["Neutron-star range, Virgo",fmt(h[64],0),"Mpc"],["Neutron-star range, KAGRA",fmt(h[65],0),"Mpc"],["Neutron-star horizon",fmt(h[3],0),"Mpc"],["Chirp mass",fmt(h[6],2),"M☉"],["SNR, inspiral only",fmt(h[63],1),""],["Last stable orbit",fmt(h[8],0),"Hz"],["Ringdown",h[20] ? fmt(h[20],0) : "–",h[20] ? "Hz" : ""],["Spin after merger",h[20] ? fmt(h[66],2) : "–",""],["Time from 20 Hz",num(h[10],3),"s"],["Peak strain",sci(h[9]),""],["Displacement noise",sci(h[15]),"m/√Hz"],["Arm power",fmt(h[11],0),"kW"],["Effective squeezing",fmt(h[21],1),"dB"],
       ["Filter SNR",fmt(h[43],1),`expected ${fmt(h[44],1)}`],["Bank SNR",fmt(h[51],1),`at ratio ${fmt(h[52],3)}`],["Signal bandwidth",fmt(h[60],0),"Hz"],
       ["Chirp-mass error",num(h[47],2),"%"],["Mass-ratio (η) error",num(h[59],2),"%"],["Distance error",fmt(h[48],1),"%"],["Arrival-time error",num(h[49],2),"ms"],
       ["Stochastic SNR",fmt(h[40],2),"σ"],["Ω_GW at SNR 1",sci(h[41]),""],["Burst, excess power",fmt(h[55],1),"σ"],["Burst, chirp filter",fmt(h[56],1),"σ"],["Burst χ²/dof",fmt(h[57],1),""],["Burst, reweighted",fmt(h[58],1),"σ"]]};
@@ -976,7 +994,8 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
   explain({h}, s){
     const n = h[25], d = h.subarray(33,33+n), t = [];
     t.push(`Noise is lowest near ${fmt(h[1],0)} Hz, at ${sci(h[0])} per √Hz. Over ${fmt(p10(s.arm),0)} km arms that is a motion of ${sci(h[15])} m, roughly 1/${big(+(PROTON/h[15]).toPrecision(1))} of a proton's radius. This binary reaches SNR ${fmt(h[5],1)} in one well-placed detector${h[5] >= 8 ? "" : ", below the usual threshold of 8"}.`);
-    t.push(h[20] ? `<b>Merger and ringdown.</b> The inspiral up to the last stable orbit at ${fmt(h[8],0)} Hz gives SNR ${fmt(h[63],1)} of ${fmt(h[5],1)}. The rest comes from the merger and from the new black hole ringing at ${fmt(h[20],0)} Hz. ${Math.max(s.m1,s.m2) > 18*Math.min(s.m1,s.m2) ? "The model was fitted to simulations up to 18 : 1. These masses are more unequal, so take the merger as an estimate." : "The heavier the pair, the more the merger matters."}` : `<b>Neutron stars.</b> The signal is followed to the last stable orbit at ${fmt(h[8],0)} Hz. What comes next depends on how matter behaves inside the stars, and detectors hear little of it at such high frequencies.`);
+    t.push(h[20] ? `<b>Merger and ringdown.</b> The inspiral up to the last stable orbit at ${fmt(h[8],0)} Hz gives SNR ${fmt(h[63],1)} of ${fmt(h[5],1)}. The rest comes from the merger and from the new black hole ringing at ${fmt(h[20],0)} Hz. ${mergerLimits(s.m1,s.m2,s.sp1,s.sp2) || "The heavier the pair, the more the merger matters."}` : `<b>Neutron stars.</b> The signal is followed to the last stable orbit at ${fmt(h[8],0)} Hz. What comes next depends on how matter behaves inside the stars, and detectors hear little of it at such high frequencies.${s.sp1 || s.sp2 ? " The spin sliders have no effect here." : ""}`);
+    if(h[20]) t.push(spinText(s.sp1,s.sp2,h[66]));
     t.push(s.sqdb > .1 ? (s.sqmode ? `<b>Frequency-dependent squeezing</b> lowers shot noise and radiation pressure together, extending the range from ${fmt(h[22],0)} to ${fmt(h[4],0)} Mpc. Optical loss of ${s.sqloss}% limits ${fmt(s.sqdb,1)} dB injected to ${fmt(h[21],1)} dB in effect.` : `<b>Fixed-phase squeezing</b> lowers shot noise and raises radiation pressure. The neutron-star range changes by ${fmt(h[23],1)}%, but heavy binaries, which merge at low frequency, can lose SNR.`) : `<b>Laser power is a trade.</b> Shot noise at high frequency falls as 1/√P while radiation pressure at low frequency grows as √P. Squeezed light gets around it.`);
     t.push(n < 3 ? `<b>Localisation.</b> Two arrival times place the source on a ring; one gives no direction at all. A third site is needed for a patch.` : `<b>Localisation.</b> The signal crosses the ${n} sites within ${fmt(Math.max(...d)-Math.min(...d),1)} ms, which confines it to ${num(h[27],2)} deg² by timing alone.${n > 2 ? ` For neutron stars Virgo reaches ${fmt(h[64],0)} Mpc${n > 3 ? ` and KAGRA ${fmt(h[65],0)} Mpc` : ""}, against ${fmt(h[4],0)} Mpc for each LIGO detector. A site that hears the source faintly times it poorly, and the patch grows.${s.vk ? (n > 3 ? " These early-run curves are plans made in 2018. In the fourth run (2023–2025) Virgo reached about 53 Mpc and KAGRA stayed below 10." : " This early-run curve is a plan made in 2018. In the fourth run (2023–2025) Virgo reached about 53 Mpc.") : ""}` : ""}`);
     t.push(s.mfinject ? `<b>Matched filter.</b> A template with ${fmt(s.mfratio,3)} times the true chirp mass recovers SNR ${fmt(h[43],1)} of ${fmt(h[44],1)}. Neutron-star signals last thousands of cycles, so tiny mass errors spoil the match and real banks need hundreds of thousands of templates.` : `<b>Noise only.</b> The filter still peaks at ${fmt(h[43],1)}, and a bank of ${h[54]} templates at ${fmt(h[51],1)}. More templates mean more chances to be fooled.`);
@@ -986,15 +1005,17 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
 
 add({ id:"lisa", store:"LI", fn:"interf_lisa", tab:"LISA", group:"Gravitational waves", title:"LISA: massive black holes from space",
   intro:"Arms of 2.5 million km open the millihertz band, where massive black holes merge and millions of white-dwarf binaries blur into a foreground.",
-  presets:[["", [["10⁵ + 10⁵ M☉, z = 3","",{}],["10⁶ + 10⁶ M☉, z = 1","",{lim1:6,lim2:6,liz:1}],["Seeds at z = 10","Two 10⁴ M☉ holes",{lim1:4,lim2:4,liz:10}],["Intermediate mass","10³ + 10³ M☉ nearby",{lim1:3,lim2:3,liz:.2}]]]],
+  presets:[["", [["10⁵ + 10⁵ M☉, z = 3","",{}],["10⁶ + 10⁶ M☉, z = 1","",{lim1:6,lim2:6,liz:1}],["Seeds at z = 10","Two 10⁴ M☉ holes",{lim1:4,lim2:4,liz:10}],["Intermediate mass","10³ + 10³ M☉ nearby",{lim1:3,lim2:3,liz:.2}],["Fast spins","10⁶ + 10⁶ M☉, z = 1, both spins 0.9",{lim1:6,lim2:6,liz:1,lisp1:.9,lisp2:.9}]]]],
   controls:[
     {group:"Merger", open:true},
     {key:"lim1", label:"Mass 1", min:3, max:7, step:.1, val:5, fmt:v => sci(p10(v))+" M☉"},
     {key:"lim2", label:"Mass 2", min:3, max:7, step:.1, val:5, fmt:v => sci(p10(v))+" M☉"},
+    {key:"lisp1", label:"Spin 1", min:-.95, max:.95, step:.05, val:0, fmt:SPIN, help:"How fast the black hole turns, as a fraction of the most it can. Positive: the same way as the orbit. Negative: against it."},
+    {key:"lisp2", label:"Spin 2", min:-.95, max:.95, step:.05, val:0, fmt:SPIN},
     {key:"liz", label:"Redshift", min:.1, max:10, step:.1, val:3, fmt:v => fmt(v,1)},
     {key:"liyears", label:"Observing time", min:.5, max:4, step:.5, val:4, fmt:uni("yr",1), help:"A longer mission resolves and removes more galactic binaries and sees more of the inspiral."},
   ],
-  args:[["m1",s=>p10(s.lim1)],["m2",s=>p10(s.lim2)],["z",s=>s.liz],["years",s=>s.liyears]],
+  args:[["m1",s=>p10(s.lim1)],["m2",s=>p10(s.lim2)],["z",s=>s.liz],["years",s=>s.liyears],["spin1",s=>s.lisp1],["spin2",s=>s.lisp2]],
   figs:[["asd","Sensitivity and signal","SNR² is the ratio of signal to noise, squared and summed over log frequency."]],
   parse:f => ({h:f.subarray(0,32), c:f.subarray(32)}),
   draw({h,c}, s, put){
@@ -1003,8 +1024,8 @@ add({ id:"lisa", store:"LI", fn:"interf_lisa", tab:"LISA", group:"Gravitational 
       lines:[{name:"Binary",color:C.orange,x:f,y:sig,w:2.4},{name:"Noise with galactic binaries",color:C.text,x:f,y:col(c,4,1),w:2.4},{name:"Instrument only",color:C.blue,x:f,y:col(c,4,2),dash:[6,5]}],
       vlines:h[3] < 1 ? [{at:h[3],label:"last stable orbit"}] : []});
   },
-  stats:({h}) => ({key:[["SNR",big(h[2]),"σ"],["SNR, inspiral only",big(h[6]),"σ"],["Luminosity distance",fmt(h[4],1),"Gpc"],["Most sensitive at",fmt(h[0]*1000,1),"mHz"]], more:[["Lowest noise",sci(h[1]),"/√Hz"],["Last stable orbit",num(h[3]*1000,3),"mHz"],["Ringdown",num(h[8]*1000,3),"mHz"],["Frequency at mission start",num(h[7]*1000,3),"mHz"]]}),
-  explain:({h}, s) => [`<b>SNR ${big(h[2])}</b> for ${sci(p10(s.lim1))} + ${sci(p10(s.lim2))} M☉ at z = ${fmt(s.liz,1)}, averaged over sky position and orientation. Redshift stretches the signal: detectors see masses ${fmt(1+s.liz,1)} times larger.`, h[3] > 1 ? `<b>No merger in band.</b> This pair is light enough to leave LISA's band at 1 Hz while still spiralling in. Its new black hole rings at ${fmt(h[8],1)} Hz, in the gap between LISA and today's detectors on the ground.` : `<b>Merger and ringdown.</b> The inspiral up to the last stable orbit at ${num(h[3]*1000,3)} mHz gives SNR ${big(h[6])} of ${big(h[2])}. The rest comes from the merger and from the new black hole ringing at ${num(h[8]*1000,3)} mHz.${Math.abs(s.lim1-s.lim2) > Math.log10(18) ? " The model was fitted to simulations up to 18 : 1. These masses are more unequal, so take the merger as an estimate." : ""}`, `White-dwarf binaries in our Galaxy raise the noise between about 0.3 and 3 mHz. Pulsar timing covers nanohertz, LISA millihertz and LIGO around 100 Hz.`]});
+  stats:({h}) => ({key:[["SNR",big(h[2]),"σ"],["SNR, inspiral only",big(h[6]),"σ"],["Luminosity distance",fmt(h[4],1),"Gpc"],["Most sensitive at",fmt(h[0]*1000,1),"mHz"]], more:[["Lowest noise",sci(h[1]),"/√Hz"],["Last stable orbit",num(h[3]*1000,3),"mHz"],["Ringdown",num(h[8]*1000,3),"mHz"],["Spin after merger",fmt(h[9],2),""],["Frequency at mission start",num(h[7]*1000,3),"mHz"]]}),
+  explain:({h}, s) => [`<b>SNR ${big(h[2])}</b> for ${sci(p10(s.lim1))} + ${sci(p10(s.lim2))} M☉ at z = ${fmt(s.liz,1)}, averaged over sky position and orientation. Redshift stretches the signal: detectors see masses ${fmt(1+s.liz,1)} times larger.`, h[3] > 1 ? `<b>No merger in band.</b> This pair is light enough to leave LISA's band at 1 Hz while still spiralling in. Its new black hole rings at ${fmt(h[8],1)} Hz, in the gap between LISA and today's detectors on the ground.` : `<b>Merger and ringdown.</b> The inspiral up to the last stable orbit at ${num(h[3]*1000,3)} mHz gives SNR ${big(h[6])} of ${big(h[2])}. The rest comes from the merger and from the new black hole ringing at ${num(h[8]*1000,3)} mHz.${(t => t && " "+t)(mergerLimits(p10(s.lim1),p10(s.lim2),s.lisp1,s.lisp2))}`, spinText(s.lisp1,s.lisp2,h[9]), `White-dwarf binaries in our Galaxy raise the noise between about 0.3 and 3 mHz. Pulsar timing covers nanohertz, LISA millihertz and LIGO around 100 Hz.`]});
 
 add({ id:"pta", store:"TT", fn:"interf_pta", tab:"Pulsar timing", group:"Gravitational waves", title:"Pulsar timing array",
   intro:"A gravitational-wave background nudges pulse arrival times from every pulsar. The nudges are correlated in a pattern that depends only on the angle between pulsars.",

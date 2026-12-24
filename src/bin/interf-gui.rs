@@ -99,6 +99,8 @@ fn handle(mut stream: std::net::TcpStream) {
             seismic_iso: g("seis", d.seismic_iso),
             m1: g("m1", d.m1),
             m2: g("m2", d.m2),
+            spin1: g("spin1", d.spin1),
+            spin2: g("spin2", d.spin2),
             distance_mpc: g("dist", d.distance_mpc),
             squeeze_db: g("sqdb", d.squeeze_db),
             squeeze_mode: g("sqmode", d.squeeze_mode),
@@ -218,7 +220,8 @@ fn handle(mut stream: std::net::TcpStream) {
         let d = interferometer::lisa::LisaInput::default();
         let inp = interferometer::lisa::LisaInput {
             m1: g("m1", d.m1), m2: g("m2", d.m2), z: g("z", d.z),
-            years: g("years", d.years) };
+            years: g("years", d.years),
+            spin1: g("spin1", d.spin1), spin2: g("spin2", d.spin2) };
         ("application/json", flat_to_json(&interferometer::lisa::flat_lisa(
             &interferometer::lisa::simulate_lisa(&inp))))
     } else if path == "/" || path.starts_with("/index") {

@@ -259,23 +259,39 @@ range = horizon/2.26 (sky/orientation average).
 
 - *Two neutron stars* (both below 3 M☉): Newtonian inspiral
   |h̃(f)| = √(5/24) π^(−2/3) (Gℳ/c³)^(5/6) (c/D) f^(−7/6) up to f_ISCO.
-- *Black holes*: PhenomD inspiral-merger-ringdown amplitude without spin
-  (Khan et al. 2016). GW150914-like at design: SNR 97, of which 56 from
+- *Black holes*: PhenomD inspiral-merger-ringdown amplitude (Khan et al.
+  2016), with spins along the orbital axis. GW150914-like at design: SNR 97, of which 56 from
   the inspiral up to f_ISCO. Checked against LALSuite's IMRPhenomD:
-  amplitude within 0.5% at 40 points up to 100:1, SNR within 1% for LIGO,
-  Virgo, KAGRA and LISA. This confirms the implementation, not the model.
+  amplitude within 0.5% at 112 points up to 100:1 and spins up to 0.99, SNR
+  within 1% for LIGO, Virgo, KAGRA (the last two without spin) and LISA. This confirms the implementation, not the model.
 - *Waveform plot*: Newtonian chirp that bends over to the peak frequency
   and strain of numerical relativity at t = 0, then the l = m = 2 mode of
   the remnant (spin and mass from Khan et al. 2016,
   frequency and decay time fitted to tabulated Kerr modes).
   GW150914-like: peak 1.85e-21, 273 Hz, 3.7 ms; SEOBNRv4
-  gives 1.86e-21, 273 Hz, 3.8 ms.
+  gives 1.86e-21, 273 Hz, 3.8 ms. The peak's strain and frequency are fits
+  to SEOBNRv4 (2% and 5%, spins to 0.95, up to 18:1); the envelope around
+  it is good to about 15% of the peak, 23% at 10:1.
+  Decay times are within 3% of SEOBNRv4 up to 5:1 and spin 0.8, but at
+  spin 0.95 shorter by 4% for equal masses, 17% at 5:1 and 31% at 18:1:
+  the models' final spins differ slightly, which matters near the maximum.
+- *Spin* (±0.95 on the sliders): GW150914-like SNR at design is 80 with both
+  spins at -0.9, 97 without, 122 at +0.9. The last stable orbit is that of
+  a Kerr hole with the mass-weighted spin, never past the merger's peak;
+  it only divides the SNR into inspiral and the rest.
 
 ### Known limitations
 - Component shapes are power-law caricatures, not the full aLIGO noise model
   (no violin modes, no Newtonian/gravity-gradient noise).
-- Black holes have no spin. PhenomD was fitted to numerical relativity
-  up to 18:1; more unequal pairs are extrapolated, in LISA up to 10^4:1.
+- Spins point along the orbital axis: no precession. PhenomD was fitted to
+  numerical relativity up to 18:1 and spins of 0.85 (0.98 for equal
+  masses); beyond that it is extrapolated, in LISA up to 10^4:1, and the
+  page says so.
+- Spin changes the merger and ringdown of the plotted waveform, not the
+  pace of its Newtonian inspiral, nor the time from 20 Hz or LISA's
+  starting frequency. The matched filter and the Fisher matrix have no
+  spin in their phase, so real mass errors are larger when spin is unknown.
+- Two neutron stars ignore the spins.
   A neutron star falling into a black hole is treated as a black hole: no
   tides, no disruption.
 - Masses are used as detector-frame masses at every distance: multiply by
