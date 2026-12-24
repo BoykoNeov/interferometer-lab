@@ -124,3 +124,8 @@
 - **D40** LISA uses the same PhenomB amplitude as LIGO; PhenomA is gone. Its
   SNRs were 20-23% high for equal heavy masses (1e5+1e5 at z=3: 800, now
   707, PhenomD 653) and 50% high at 1e6+3e5.
+- **D41** Virgo and KAGRA use tabulated published curves (LIGO-T1800545)
+  rather than more parameters in the LIGO noise budget: their low-frequency
+  noise and cryogenic optics do not fit its scalings. One control switches
+  both between design and early runs; the O1 and O3 presets pick early
+  runs. The LIGO sliders no longer change them.

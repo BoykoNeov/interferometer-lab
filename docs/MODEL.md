@@ -119,12 +119,18 @@ Högbom CLEAN → restored image + residual.
 - **Detector network + localization** (LIGO tab): H/L/V/K/I sites,
   approximate published arm azimuths, exact antenna-pattern tensor
   F+/Fx with polarization psi and inclination iota; per-detector SNR
-  = optimal SNR x pattern factor (same sensitivity curve for all —
-  Virgo/KAGRA differ in reality, documented). Arrival delays vs
+  = optimal SNR in that detector's own noise x pattern factor. Hanford,
+  Livingston and LIGO-India share the noise budget and its sliders;
+  Virgo and KAGRA use the published curves of LIGO-T1800545, sampled at
+  41 points from 10 Hz to 5 kHz (narrow lines dropped, BNS SNR within
+  1%). Design: BNS range 128 and 134 Mpc. Early runs: 63 and 25 Mpc, as
+  planned in 2018; in O4 Virgo reached a median of 53 Mpc and KAGRA
+  stayed below 10. Fisher errors and the stochastic search use the same
+  per-detector noise. Arrival delays vs
   geocentre; timing Fisher matrix sigma_t=1/(2 pi rho sigma_f),
   sigma_f = effective bandwidth of the signal in this noise, arrival time marginalised. GW170817-like at design:
-  network SNR 98, HLV area 1.1 deg2; HL alone = ring (timing only;
-  amplitude ratios ignored). Sky map = network response grid 72x36.
+  network SNR 96, HLV area 0.9 deg2 (4.0 with the early Virgo curve); HL alone = ring (timing only;
+  amplitude ratios ignored). Sky map = network SNR grid 72x36.
 - **Facet calibration** (iono correction mode 2): screen estimated
   from data — uncorrected first-pass CLEAN model, per-facet peeling
   of other facets, per-antenna phase solve per facet (5x5, 5-beam)

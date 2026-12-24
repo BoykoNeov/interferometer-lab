@@ -3,7 +3,7 @@
 
 use interferometer::binary::{ringdown, waveform};
 use interferometer::frb::{simulate_frb, FrbInput};
-use interferometer::ligo::{f_isco, simulate_ligo, snr, LigoInput};
+use interferometer::ligo::{detector_snr, f_isco, simulate_ligo, snr, LigoInput};
 use interferometer::{simulate_radio, RadioInput, N};
 
 fn quiet() -> RadioInput {
@@ -250,4 +250,45 @@ fn phase_squeezing_hurts_heavy_inspirals() {
         assert!(on[63] < off[63]);
     }
     assert!(run(100.0, 10.0)[5] < run(100.0, 0.0)[5]);
+}
+
+/// Virgo and KAGRA against LALSuite: TaylorF2 / IMRPhenomD signals from
+/// 10 Hz in the full published curves of LIGO-T1800545.
+#[test]
+fn virgo_and_kagra_match_published_curves() {
+    // (early, detector, 1.4+1.4 at 100 Mpc, 36+29 at 410, 80+80 at 1000)
+    for (vk_early, det, bns, bbh, heavy) in [
+        (0.0, 2, 23.15, 62.01, 51.38),
+        (0.0, 3, 24.30, 66.17, 55.74),
+        (1.0, 2, 11.43, 30.81, 28.48),
+        (1.0, 3, 4.43, 12.55, 8.63),
+    ] {
+        let inp = LigoInput { vk_early, ..Default::default() };
+        for (m1, m2, d, reference, tol) in [
+            (1.4, 1.4, 100.0, bns, 0.01),
+            (36.0, 29.0, 410.0, bbh, 0.09),
+            (80.0, 80.0, 1000.0, heavy, 0.05),
+        ] {
+            let ratio = detector_snr(det, &inp, m1, m2, d) / reference;
+            assert!((ratio - 1.0).abs() < tol, "{det} {vk_early} {m1}+{m2}: {ratio}");
+        }
+    }
+}
+
+/// The LIGO sliders leave Virgo and KAGRA alone, a weaker third site
+/// widens the sky patch, and the map agrees with the network SNR.
+#[test]
+fn network_uses_each_detectors_own_noise() {
+    let base = LigoInput { m1: 1.46, m2: 1.27, distance_mpc: 40.0, network: 3.0,
+        src_lat: -22.5, src_lon: 62.5, stoch_pair: 1.0, ..Default::default() };
+    let run = |i: LigoInput| simulate_ligo(&i);
+    let (a, weak) = (run(base.clone()), run(LigoInput { power_w: 25.0, ..base.clone() }));
+    assert!(weak.header[28] < a.header[28] && weak.header[29] < a.header[29]);
+    assert_eq!(weak.header[30..32], a.header[30..32]);
+    let early = run(LigoInput { vk_early: 1.0, ..base.clone() });
+    assert_eq!(early.header[28..30], a.header[28..30]);
+    assert!(early.header[27] > 2.0 * a.header[27]);
+    assert!(early.header[40] < a.header[40], "Hanford-Virgo background search");
+    // Row 22 and column 48 of the 5-degree map are centred on the source.
+    assert!((a.sky_grid[22 * 72 + 48] / a.header[26] - 1.0).abs() < 1e-9);
 }

@@ -867,12 +867,12 @@ const PROTON = 8.4e-16;
 add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational waves", title:"Laser interferometer noise and detections",
   intro:"A passing gravitational wave changes the arm lengths by far less than a proton's width. Different noise dominates at each frequency, and together they set how far the detector can see.",
   presets:[["Detector", [
-    ["O1 (2015)","",{arm:Math.log10(4),power:Math.log10(25),mass:40,temp:293,coat:Math.log10(2.5),seis:Math.log10(.35),sqdb:0,sqmode:0,sqloss:20}],
-    ["O3 (2019)","",{arm:Math.log10(4),power:Math.log10(55),mass:40,temp:293,coat:Math.log10(1.4),seis:Math.log10(.7),sqdb:3,sqmode:0,sqloss:15}],
-    ["aLIGO design","",{arm:Math.log10(4),power:Math.log10(125),mass:40,temp:293,coat:0,seis:0,sqdb:0,sqmode:1,sqloss:10}],
-    ["A+","",{arm:Math.log10(4),power:Math.log10(125),mass:40,temp:293,coat:Math.log10(.35),seis:Math.log10(1.6),sqdb:10,sqmode:1,sqloss:10}],
-    ["Voyager","Cryogenic mirrors",{arm:Math.log10(4),power:Math.log10(200),mass:200,temp:123,coat:Math.log10(.3),seis:Math.log10(2),sqdb:10,sqmode:1,sqloss:5}],
-    ["Cosmic Explorer","40 km arms",{arm:Math.log10(40),power:Math.log10(125),mass:100,temp:293,coat:Math.log10(.5),seis:Math.log10(1.5),sqdb:10,sqmode:1,sqloss:5}],
+    ["O1 (2015)","",{arm:Math.log10(4),power:Math.log10(25),mass:40,temp:293,coat:Math.log10(2.5),seis:Math.log10(.35),sqdb:0,sqmode:0,sqloss:20,vk:1}],
+    ["O3 (2019)","",{arm:Math.log10(4),power:Math.log10(55),mass:40,temp:293,coat:Math.log10(1.4),seis:Math.log10(.7),sqdb:3,sqmode:0,sqloss:15,vk:1}],
+    ["aLIGO design","",{arm:Math.log10(4),power:Math.log10(125),mass:40,temp:293,coat:0,seis:0,sqdb:0,sqmode:1,sqloss:10,vk:0}],
+    ["A+","",{arm:Math.log10(4),power:Math.log10(125),mass:40,temp:293,coat:Math.log10(.35),seis:Math.log10(1.6),sqdb:10,sqmode:1,sqloss:10,vk:0}],
+    ["Voyager","Cryogenic mirrors",{arm:Math.log10(4),power:Math.log10(200),mass:200,temp:123,coat:Math.log10(.3),seis:Math.log10(2),sqdb:10,sqmode:1,sqloss:5,vk:0}],
+    ["Cosmic Explorer","40 km arms",{arm:Math.log10(40),power:Math.log10(125),mass:100,temp:293,coat:Math.log10(.5),seis:Math.log10(1.5),sqdb:10,sqmode:1,sqloss:5,vk:0}],
   ],true],["Source", [
     ["GW150914","36 + 29 M☉ at 410 Mpc",{m1:36,m2:29,dist:Math.log10(410)}],
     ["GW170817","Neutron stars at 40 Mpc",{m1:1.46,m2:1.27,dist:Math.log10(40)}],
@@ -897,6 +897,7 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
     {key:"sqloss", label:"Optical loss", min:0, max:40, step:1, val:10, fmt:v => fmt(v,0)+"%"},
     {group:"Network and sky position"},
     {key:"net", label:"Detectors", val:2, options:["Hanford","+ Livingston","+ Virgo","+ KAGRA","+ LIGO-India"]},
+    {key:"vk", label:"Virgo and KAGRA", val:0, options:["Design sensitivity","Early runs, as planned"], help:"Published noise curves. The detector sliders above change only the LIGO sites."},
     {key:"srclat", label:"Source latitude", min:-90, max:90, step:1, val:-23, fmt:deg(), help:"The point on Earth directly below the source. You can also click the map."},
     {key:"srclon", label:"Source longitude", min:-180, max:180, step:1, val:60, fmt:deg()},
     {key:"psi", label:"Polarisation angle", min:0, max:180, step:5, val:0, fmt:deg()},
@@ -916,26 +917,28 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
   ],
   args:[["arm",s=>p10(s.arm)],["power",s=>p10(s.power)],["mass",s=>s.mass],["temp",s=>s.temp],["coat",s=>p10(s.coat)],["seis",s=>p10(s.seis)],["m1",s=>s.m1],["m2",s=>s.m2],["dist",s=>p10(s.dist)],
     ["sqdb",s=>s.sqdb],["sqmode",s=>s.sqmode],["sqloss",s=>s.sqloss],["net",s=>s.net],["srclat",s=>s.srclat],["srclon",s=>s.srclon],["psi",s=>s.psi],["iota",s=>s.iota],
-    ["omega",s=>s.omega],["stochy",s=>s.stochy],["pair",s=>s.pair],["mfratio",s=>s.mfratio],["mfinject",s=>s.mfinject],["bank",s=>s.bank],["burstamp",s=>s.burstamp],["burstf0",s=>s.burstf0],["burstq",s=>s.burstq]],
+    ["omega",s=>s.omega],["stochy",s=>s.stochy],["pair",s=>s.pair],["mfratio",s=>s.mfratio],["mfinject",s=>s.mfinject],["bank",s=>s.bank],["burstamp",s=>s.burstamp],["burstf0",s=>s.burstf0],["burstq",s=>s.burstq],["vk",s=>s.vk]],
   figs:[
     ["asd","Noise budget and signal","The signal line is scaled so that its height above the noise shows where the SNR comes from."],
     ["wave","Waveform","The last cycles, for a source directly overhead and face-on. Black holes merge and ring down; neutron stars stop where tides take over.","half"],
     ["sweep","Frequency sweep","The chirp mass sets how fast the frequency climbs. After a black-hole merger it settles at the ringdown tone.","half"],
-    ["sky","Where the network hears best","Click to move the source. Labels give each detector's SNR.",""],
+    ["sky","Where the network hears best","Network SNR of this binary by its position on the sky. Click to move the source. Labels give each detector's SNR.",""],
     {group:"Searches", id:"search", note:"matched filter and stochastic background", open:() => true},
     ["mf","Matched-filter output","SNR against arrival-time offset, for one template.","half"],
     ["orf","Overlap reduction function","How alike two sites respond to an isotropic background. Between zeros the sign alternates.","half"],
   ],
   parse(f){
-    const h = f.subarray(0,64), na = h[17], nw = h[18]; let o = 64;
-    return {h, asd:f.subarray(o,o+=8*na), wave:f.subarray(o,o+=3*nw), sky:f.subarray(o,o+=h[38]*h[39]), orf:f.subarray(o,o+=2*h[61]), mf:f.subarray(o,o+=2*h[62])};
+    const h = f.subarray(0,68), na = h[17], nw = h[18]; let o = 68;
+    return {h, asd:f.subarray(o,o+=10*na), wave:f.subarray(o,o+=3*nw), sky:f.subarray(o,o+=h[38]*h[39]), orf:f.subarray(o,o+=2*h[61]), mf:f.subarray(o,o+=2*h[62])};
   },
   draw({h,asd,wave,sky,orf,mf}, s, put){
-    const f = col(asd,8,0);
+    const f = col(asd,10,0);
     const names = [["Seismic",C.orange],["Suspension thermal",C.aqua],["Coating thermal",C.yellow],["Radiation pressure",C.magenta],["Shot noise",C.blue]];
-    const lines = names.map(([name,color],i) => ({name,color,x:f,y:col(asd,8,i+2),w:1.7}));
-    lines.push({name:"Total noise",color:C.text,x:f,y:col(asd,8,1),w:2.8},
-      {name:"Signal (2√f |h|)",color:C.text2,dash:[7,5],x:f,y:col(asd,8,7).map(v => v || NaN)});
+    const lines = names.map(([name,color],i) => ({name,color,x:f,y:col(asd,10,i+2),w:1.7}));
+    lines.push({name:"Total noise, LIGO",color:C.text,x:f,y:col(asd,10,1),w:2.8},
+      {name:"Signal (2√f |h|)",color:C.text2,dash:[7,5],x:f,y:col(asd,10,7).map(v => v || NaN)});
+    if(h[25] > 2 || s.pair == 1 || s.pair == 2) lines.push({name:"Virgo",color:C.blue,dash:[2,4],x:f,y:col(asd,10,8).map(v => v || NaN),w:2});
+    if(h[25] > 3) lines.push({name:"KAGRA",color:C.orange,dash:[2,4],x:f,y:col(asd,10,9).map(v => v || NaN),w:2});
     const lo = Math.min(1e-24, h[0]/4);
     put("asd", {height:380, x:{min:5,max:5000,log:true,label:"Frequency (Hz)",unit:"Hz",ticks:[10,30,100,300,1000,3000],fmt:v => num(v,3)}, y:{min:10**Math.floor(Math.log10(lo)),max:1e-20,log:true,label:"Strain noise (1/√Hz)",unit:"/√Hz",tipFmt:v => sci(v)}, lines});
     const t = col(wave,3,0), hs = col(wave,3,1), fr = col(wave,3,2), m = maxAbs(hs), e = 10**Math.floor(Math.log10(m));
@@ -944,7 +947,7 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
     put("sweep", {height:260, x:tx, y:{min:10,max:Math.max(100,maxOf(fr)*1.3),log:true,label:"Frequency (Hz)",unit:"Hz",fmt:v => num(v,3)}, lines:[{color:C.blue,x:tt,y:fr}]});
     const dets = [[46.45,-119.41,"Hanford"],[30.56,-90.77,"Livingston"],[43.63,10.5,"Virgo"],[36.41,137.31,"KAGRA"],[19.61,77.03,"LIGO-India"]];
     put("sky", {aspect:2, x:{min:-180,max:180,label:"Longitude (°)",unit:"° lon",ticks:[-180,-120,-60,0,60,120,180]}, y:{min:-90,max:90,label:"Latitude (°)",unit:"° lat",ticks:[-90,-45,0,45,90]},
-      heat:{z:sky, nx:h[38], ny:h[39], flip:true, lo:0, hi:maxOf(sky), map:"blue", label:"Network response", fmt:v => fmt(v,2)},
+      heat:{z:sky, nx:h[38], ny:h[39], flip:true, lo:0, hi:maxOf(sky), map:"blue", label:"Network SNR", fmt:v => fmt(v,1)},
       onclick(lon,lat){ setValue(M.ligo,"srclat",Math.round(lat)); setValue(M.ligo,"srclon",Math.round(lon)); schedule(); },
       after(g,X,Y,b){
         g.font = "600 12.5px system-ui,sans-serif";
@@ -963,9 +966,9 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
     put("orf", {height:260, x:{min:0,max:318,label:"Frequency (Hz)",unit:"Hz"}, y:{min:-1.05,max:1.05,label:"γ(f)"}, lines:[{color:C.blue,x:col(orf,2,0),y:col(orf,2,1)}], hlines:[{at:0}]});
   },
   stats({h}, s){
-    const ring = h[27] > 5000, key = [["SNR, one detector",fmt(h[5],1),"best orientation"],["Network SNR",fmt(h[26],1),`${h[25]} detector${h[25] > 1 ? "s" : ""}`],["Sky area, 90%",ring ? "ring" : num(h[27],2),ring ? "timing only" : "deg²"],["Neutron-star range",fmt(h[4],0),"Mpc"],["Lowest noise",sci(h[0]),"/√Hz"]];
+    const ring = h[27] > 5000, key = [["SNR, one detector",fmt(h[5],1),"best orientation"],["Network SNR",fmt(h[26],1),`${h[25]} detector${h[25] > 1 ? "s" : ""}`],["Sky area, 90%",ring ? "ring" : num(h[27],2),ring ? "timing only" : "deg²"],["Neutron-star range, LIGO",fmt(h[4],0),"Mpc"],["Lowest noise",sci(h[0]),"/√Hz"]];
     if(s.sqdb > .1) key.push(["Range from squeezing",(h[23] >= 0 ? "+" : "")+fmt(h[23],1),"%"]);
-    return {key, more:[["Neutron-star horizon",fmt(h[3],0),"Mpc"],["Chirp mass",fmt(h[6],2),"M☉"],["SNR, inspiral only",fmt(h[63],1),""],["Last stable orbit",fmt(h[8],0),"Hz"],["Ringdown",h[20] ? fmt(h[20],0) : "–",h[20] ? "Hz" : ""],["Time from 20 Hz",num(h[10],3),"s"],["Peak strain",sci(h[9]),""],["Displacement noise",sci(h[15]),"m/√Hz"],["Arm power",fmt(h[11],0),"kW"],["Effective squeezing",fmt(h[21],1),"dB"],
+    return {key, more:[["Neutron-star range, Virgo",fmt(h[64],0),"Mpc"],["Neutron-star range, KAGRA",fmt(h[65],0),"Mpc"],["Neutron-star horizon",fmt(h[3],0),"Mpc"],["Chirp mass",fmt(h[6],2),"M☉"],["SNR, inspiral only",fmt(h[63],1),""],["Last stable orbit",fmt(h[8],0),"Hz"],["Ringdown",h[20] ? fmt(h[20],0) : "–",h[20] ? "Hz" : ""],["Time from 20 Hz",num(h[10],3),"s"],["Peak strain",sci(h[9]),""],["Displacement noise",sci(h[15]),"m/√Hz"],["Arm power",fmt(h[11],0),"kW"],["Effective squeezing",fmt(h[21],1),"dB"],
       ["Filter SNR",fmt(h[43],1),`expected ${fmt(h[44],1)}`],["Bank SNR",fmt(h[51],1),`at ratio ${fmt(h[52],3)}`],["Signal bandwidth",fmt(h[60],0),"Hz"],
       ["Chirp-mass error",num(h[47],2),"%"],["Mass-ratio (η) error",num(h[59],2),"%"],["Distance error",fmt(h[48],1),"%"],["Arrival-time error",num(h[49],2),"ms"],
       ["Stochastic SNR",fmt(h[40],2),"σ"],["Ω_GW at SNR 1",sci(h[41]),""],["Burst, excess power",fmt(h[55],1),"σ"],["Burst, chirp filter",fmt(h[56],1),"σ"],["Burst χ²/dof",fmt(h[57],1),""],["Burst, reweighted",fmt(h[58],1),"σ"]]};
@@ -975,7 +978,7 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
     t.push(`Noise is lowest near ${fmt(h[1],0)} Hz, at ${sci(h[0])} per √Hz. Over ${fmt(p10(s.arm),0)} km arms that is a motion of ${sci(h[15])} m, roughly 1/${big(+(PROTON/h[15]).toPrecision(1))} of a proton's radius. This binary reaches SNR ${fmt(h[5],1)} in one well-placed detector${h[5] >= 8 ? "" : ", below the usual threshold of 8"}.`);
     t.push(h[20] ? `<b>Merger and ringdown.</b> The inspiral up to the last stable orbit at ${fmt(h[8],0)} Hz gives SNR ${fmt(h[63],1)} of ${fmt(h[5],1)}. The rest comes from the merger and from the new black hole ringing at ${fmt(h[20],0)} Hz. ${Math.max(s.m1,s.m2) > 5*Math.min(s.m1,s.m2) ? "With masses this unequal the merger model reads high, by about 40% at 10 : 1 for heavy pairs." : "The heavier the pair, the more the merger matters."}` : `<b>Neutron stars.</b> The signal is followed to the last stable orbit at ${fmt(h[8],0)} Hz. What comes next depends on how matter behaves inside the stars, and detectors hear little of it at such high frequencies.`);
     t.push(s.sqdb > .1 ? (s.sqmode ? `<b>Frequency-dependent squeezing</b> lowers shot noise and radiation pressure together, extending the range from ${fmt(h[22],0)} to ${fmt(h[4],0)} Mpc. Optical loss of ${s.sqloss}% limits ${fmt(s.sqdb,1)} dB injected to ${fmt(h[21],1)} dB in effect.` : `<b>Fixed-phase squeezing</b> lowers shot noise and raises radiation pressure. The neutron-star range changes by ${fmt(h[23],1)}%, but heavy binaries, which merge at low frequency, can lose SNR.`) : `<b>Laser power is a trade.</b> Shot noise at high frequency falls as 1/√P while radiation pressure at low frequency grows as √P. Squeezed light gets around it.`);
-    t.push(n < 3 ? `<b>Localisation.</b> Two arrival times place the source on a ring; one gives no direction at all. A third site is needed for a patch.` : `<b>Localisation.</b> The signal crosses the ${n} sites within ${fmt(Math.max(...d)-Math.min(...d),1)} ms, which confines it to ${num(h[27],2)} deg² by timing alone.`);
+    t.push(n < 3 ? `<b>Localisation.</b> Two arrival times place the source on a ring; one gives no direction at all. A third site is needed for a patch.` : `<b>Localisation.</b> The signal crosses the ${n} sites within ${fmt(Math.max(...d)-Math.min(...d),1)} ms, which confines it to ${num(h[27],2)} deg² by timing alone.${n > 2 ? ` For neutron stars Virgo reaches ${fmt(h[64],0)} Mpc${n > 3 ? ` and KAGRA ${fmt(h[65],0)} Mpc` : ""}, against ${fmt(h[4],0)} Mpc for each LIGO detector. A site that hears the source faintly times it poorly, and the patch grows.${s.vk ? (n > 3 ? " These early-run curves are plans made in 2018. In the fourth run (2023–2025) Virgo reached about 53 Mpc and KAGRA stayed below 10." : " This early-run curve is a plan made in 2018. In the fourth run (2023–2025) Virgo reached about 53 Mpc.") : ""}` : ""}`);
     t.push(s.mfinject ? `<b>Matched filter.</b> A template with ${fmt(s.mfratio,3)} times the true chirp mass recovers SNR ${fmt(h[43],1)} of ${fmt(h[44],1)}. Neutron-star signals last thousands of cycles, so tiny mass errors spoil the match and real banks need hundreds of thousands of templates.` : `<b>Noise only.</b> The filter still peaks at ${fmt(h[43],1)}, and a bank of ${h[54]} templates at ${fmt(h[51],1)}. More templates mean more chances to be fooled.`);
     t.push(`<b>Stochastic background.</b> Correlating two sites for ${fmt(s.stochy,1)} yr gives ${fmt(h[40],1)}σ. SNR grows only as √T, and separation costs sensitivity above the first zero of γ(f).`);
     return t;

@@ -99,7 +99,7 @@ pub extern "C" fn interf_ligo(
     network: f64, src_lat: f64, src_lon: f64, psi_deg: f64, iota_deg: f64,
     omega_log10: f64, stoch_years: f64, stoch_pair: f64,
     mf_ratio: f64, mf_inject: f64, bank_n: f64,
-    burst_amp: f64, burst_f0: f64, burst_q: f64,
+    burst_amp: f64, burst_f0: f64, burst_q: f64, vk_early: f64,
 ) -> *const f64 {
     let inp = LigoInput {
         arm_km,
@@ -115,6 +115,7 @@ pub extern "C" fn interf_ligo(
         squeeze_mode,
         squeeze_loss_pct,
         network,
+        vk_early,
         src_lat,
         src_lon,
         psi_deg,

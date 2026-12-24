@@ -6,7 +6,8 @@
 //! seismic wall, suspension thermal, coating thermal, quantum radiation
 //! pressure (low f, grows with power) and shot noise (high f, falls with
 //! power). SNR integrates the signal of `binary.rs` against the one-sided
-//! PSD. See docs/MODEL.md for formulas and caveats.
+//! PSD. Virgo and KAGRA use published noise curves instead of the budget.
+//! See docs/MODEL.md for formulas and caveats.
 
 use crate::binary::{ringdown, time_from, waveform, Signal};
 use std::f64::consts::PI;
@@ -44,6 +45,7 @@ pub struct LigoInput {
     pub squeeze_mode: f64,  // 0 = fixed phase quadrature, 1 = frequency-dependent
     pub squeeze_loss_pct: f64, // optical loss degrading squeezing, %
     pub network: f64,       // 0 H, 1 HL, 2 HLV, 3 HLVK, 4 HLVKI
+    pub vk_early: f64,      // Virgo and KAGRA curves: 0 design, 1 early runs
     pub src_lat: f64,       // sub-source latitude, deg
     pub src_lon: f64,       // sub-source longitude, deg
     pub psi_deg: f64,       // polarization angle
@@ -75,6 +77,7 @@ impl Default for LigoInput {
             squeeze_mode: 1.0,
             squeeze_loss_pct: 10.0,
             network: 2.0,
+            vk_early: 0.0,
             src_lat: -23.0,
             src_lon: 60.0,
             psi_deg: 0.0,
@@ -133,6 +136,49 @@ pub fn asd_components(f: f64, inp: &LigoInput) -> [f64; 6] {
     ]
 }
 
+/// Published noise curves of Virgo and KAGRA, 1e-24 /sqrt(Hz), at 41
+/// frequencies spaced evenly in log f from 10 to 5000 Hz. Sampled from
+/// LIGO-T1800545, the curves behind the observing-scenarios paper (Living
+/// Reviews in Relativity 23, 3): files AdV_O4, KAGRA_128Mpc, AdV_O3low and
+/// KAGRA_25Mpc. "Early runs" are the planned values; see docs/MODEL.md.
+const PUBLISHED: [[f64; 41]; 4] = [
+    // Virgo, design (128 Mpc)
+    [1101.0, 587.1, 317.2, 175.8, 96.53, 52.57, 30.03, 18.48, 12.63, 9.687,
+     8.14, 7.243, 6.658, 6.235, 5.907, 5.641, 5.421, 5.235, 5.079, 4.949,
+     4.843, 4.763, 4.708, 4.681, 4.687, 4.73, 4.818, 4.962, 5.173, 5.464,
+     5.851, 6.354, 6.989, 7.78, 8.75, 9.926, 11.34, 13.03, 15.03, 17.4,
+     20.19],
+    // KAGRA, design (128 Mpc)
+    [252.2, 180.5, 129.1, 92.32, 66.04, 46.98, 34.75, 23.88, 16.41, 11.39,
+     8.929, 7.197, 6.05, 5.322, 4.874, 4.626, 4.463, 4.388, 4.404, 4.327,
+     4.397, 4.541, 4.748, 5.026, 5.56, 5.853, 6.446, 7.185, 8.089, 9.182,
+     10.5, 12.06, 13.92, 16.11, 18.69, 21.73, 25.28, 29.46, 34.34, 40.05,
+     46.74],
+    // Virgo, early runs (63 Mpc)
+    [5129.0, 2759.0, 1487.0, 809.9, 437.7, 239.0, 132.9, 75.88, 45.14, 28.45,
+     19.28, 14.16, 11.28, 9.714, 8.95, 8.714, 8.855, 9.298, 10.01, 10.98,
+     12.24, 13.79, 15.68, 17.94, 20.64, 23.84, 27.6, 32.04, 37.24, 43.33,
+     50.47, 58.82, 68.59, 80.01, 93.36, 109.0, 127.2, 148.5, 173.4, 202.4,
+     236.4],
+    // KAGRA, early runs (25 Mpc)
+    [2010.0, 1473.0, 1079.0, 790.8, 579.4, 424.5, 311.3, 228.2, 167.3, 122.7,
+     90.27, 66.64, 49.51, 37.23, 28.6, 22.79, 19.15, 17.22, 16.64, 16.94,
+     17.84, 19.43, 21.55, 24.21, 27.5, 31.39, 36.06, 41.6, 48.15, 55.86,
+     64.92, 75.55, 88.01, 102.6, 119.7, 139.6, 163.0, 190.2, 222.1, 259.4,
+     302.9],
+];
+
+/// Total ASD of detector `det` (index into DETECTORS) at f >= 10 Hz. The
+/// noise model with its sliders describes the LIGO sites; Virgo and KAGRA
+/// follow their published curves, interpolated in log-log.
+pub fn detector_asd(det: usize, f: f64, inp: &LigoInput) -> f64 {
+    let curve = match det { 2 => 0, 3 => 1, _ => return asd_components(f, inp)[0] };
+    let table = &PUBLISHED[curve + if inp.vk_early > 0.5 { 2 } else { 0 }];
+    let x = ((f / 10.0).ln() / 500f64.ln() * 40.0).clamp(0.0, 40.0);
+    let i = (x as usize).min(39);
+    table[i] * (table[i + 1] / table[i]).powf(x - i as f64) * 1e-24
+}
+
 pub fn chirp_mass(m1: f64, m2: f64) -> f64 {
     (m1 * m2).powf(0.6) / (m1 + m2).powf(0.2)
 }
@@ -144,18 +190,23 @@ pub fn f_isco(m_total: f64) -> f64 {
 /// SNR (single detector, optimal orientation) for a binary at
 /// distance_mpc: the whole signal from 10 Hz against the model PSD.
 pub fn snr(inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
+    detector_snr(0, inp, m1, m2, distance_mpc)
+}
+
+/// The same in detector `det` of the network.
+pub fn detector_snr(det: usize, inp: &LigoInput, m1: f64, m2: f64, distance_mpc: f64) -> f64 {
     let signal = Signal::new(m1, m2, distance_mpc);
-    snr_up_to(inp, &signal, signal.end)
+    snr_up_to(det, inp, &signal, signal.end)
 }
 
 /// The part of the SNR collected between 10 Hz and f_hi.
-fn snr_up_to(inp: &LigoInput, signal: &Signal, f_hi: f64) -> f64 {
+fn snr_up_to(det: usize, inp: &LigoInput, signal: &Signal, f_hi: f64) -> f64 {
     let f_hi = f_hi.min(signal.end).min(2000.0);
     let f_lo = 10.0;
     if f_hi <= f_lo {
         return 0.0;
     }
-    let density = |f: f64| (signal.h(f) / asd_components(f, inp)[0]).powi(2);
+    let density = |f: f64| (signal.h(f) / detector_asd(det, f, inp)).powi(2);
     let n = 600;
     let mut integral = 0.0;
     let mut prev_f = f_lo;
@@ -172,14 +223,14 @@ fn snr_up_to(inp: &LigoInput, signal: &Signal, f_hi: f64) -> f64 {
 }
 
 /// SNR^2-weighted rms frequency spread of the signal, Hz.
-fn effective_bandwidth(inp: &LigoInput) -> f64 {
+fn effective_bandwidth(det: usize, inp: &LigoInput) -> f64 {
     let signal = Signal::new(inp.m1, inp.m2, inp.distance_mpc);
     let f_hi = signal.end.clamp(11.0, 2000.0);
     let (mut s0, mut s1, mut s2) = (0.0, 0.0, 0.0);
     for i in 0..400 {
         let f = 10.0 * (f_hi / 10.0).powf((i as f64 + 0.5) / 400.0);
         // |h|^2 / PSD df, df ~ f on a log grid
-        let w = f * (signal.h(f) / asd_components(f, inp)[0]).powi(2);
+        let w = f * (signal.h(f) / detector_asd(det, f, inp)).powi(2);
         s0 += w;
         s1 += w * f;
         s2 += w * f * f;
@@ -188,10 +239,11 @@ fn effective_bandwidth(inp: &LigoInput) -> f64 {
 }
 
 pub struct LigoResult {
-    pub header: [f64; 64],
-    pub sky_grid: Vec<f64>, // 72x36 network response factor
-    /// f, total, seismic, susp, coating, radpress, shot, signal 2 sqrt(f) |h~|
-    pub asd: Vec<[f64; 8]>,
+    pub header: [f64; 68],
+    pub sky_grid: Vec<f64>, // 72x36 network SNR of this binary by direction
+    /// f, total, seismic, susp, coating, radpress, shot, signal 2 sqrt(f) |h~|,
+    /// Virgo, KAGRA (0 below 10 Hz, where their curves are not used)
+    pub asd: Vec<[f64; 10]>,
     pub wave: Vec<[f64; 3]>,     // t (s, merger at 0), h, f_gw
     pub orf: Vec<[f64; 2]>,      // f, overlap reduction gamma(f) of the pair
     pub mf_series: Vec<[f64; 2]>, // arrival-time offset (s), filter SNR
@@ -209,7 +261,9 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
             min_asd = c[0];
             f_min = f;
         }
-        asd.push([f, c[0], c[1], c[2], c[3], c[4], c[5], 2.0 * f.sqrt() * signal.h(f)]);
+        let other = |det| if f < 10.0 { 0.0 } else { detector_asd(det, f, inp) };
+        asd.push([f, c[0], c[1], c[2], c[3], c[4], c[5], 2.0 * f.sqrt() * signal.h(f),
+            other(2), other(3)]);
     }
     let mc = chirp_mass(inp.m1, inp.m2);
     let mtot = inp.m1 + inp.m2;
@@ -224,7 +278,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     let wave = waveform(inp.m1, inp.m2, inp.distance_mpc);
     let h_peak = wave.iter().fold(0.0f64, |m, w| m.max(w[1].abs()));
 
-    let mut header = [0.0f64; 64];
+    let mut header = [0.0f64; 68];
     header[0] = min_asd;
     header[1] = f_min;
     header[2] = asd_components(100.0, inp)[0];
@@ -261,7 +315,7 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
     header[24] = inp.squeeze_mode;
 
     // ---- Detector network + sky localization ----
-    let net = network_stats(inp, snr_here, effective_bandwidth(inp));
+    let net = network_stats(inp);
     header[25] = net.0; // detectors in network
     header[26] = net.1; // network SNR
     header[27] = net.2; // 90% sky area, deg^2 (timing Fisher)
@@ -288,9 +342,8 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         let f = 10.0 * (50.0f64).powf(i as f64 / (nf - 1) as f64);
         let df = f * (50.0f64).ln() / (nf - 1) as f64;
         let g = gamma(f);
-        let psd = asd_components(f, inp)[0].powi(2);
-        integ += g * g * omega * omega
-            / (f.powi(6) * psd * psd) * df;
+        let psd2 = (detector_asd(pair.0, f, inp) * detector_asd(pair.1, f, inp)).powi(2);
+        integ += g * g * omega * omega / (f.powi(6) * psd2) * df;
     }
     let t_sec = inp.stoch_years.max(0.01) * 3.156e7;
     let stoch_snr = (2.0 * t_sec * pref * pref * integ).sqrt();
@@ -422,9 +475,15 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         {
             let eta = inp.m1 * inp.m2 / (inp.m1 + inp.m2).powi(2);
             let mut fisher = [[0.0f64; 5]; 5];
+            // SNR^2 density summed over the network, each detector with
+            // its own noise and response to this source.
+            let mut total = 0.0;
             for b in &data {
                 let f = b.f;
-                let w = 4.0 * b.h * b.h / b.psd * b.df; // SNR^2 density
+                let w: f64 = (0..5).filter(|&i| net.6[i] > 0.0).map(|i| {
+                    4.0 * (net.6[i] * b.h / detector_asd(i, f, inp)).powi(2) * b.df
+                }).sum();
+                total += w;
                 if f > f_isco(mtot) { fisher[1][1] += w; continue; }
                 let x = PI * t_sun(mc_inj) * f;
                 let y23 = (x * eta.powf(-0.6)).powf(2.0 / 3.0);
@@ -459,8 +518,8 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
                 } }
             }
             let var = |i: usize| m[i][5 + i] / (scl[i] * scl[i]);
-            // scale to network SNR (errors ~ 1/rho_net)
-            let scale = (header[44] / header[26].max(1e-9)).powi(2);
+            // The bins stop at 1 kHz: scale to the full network SNR.
+            let scale = total / header[26].max(1e-9).powi(2);
             header[47] = (var(0) * scale).max(0.0).sqrt() * 100.0; // sigma Mc %
             header[48] = (var(1) * scale).max(0.0).sqrt() * 100.0; // sigma D %
             header[49] = (var(2) * scale).max(0.0).sqrt() * 1000.0; // sigma tc ms
@@ -469,16 +528,19 @@ pub fn simulate_ligo(inp: &LigoInput) -> LigoResult {
         }
     }
 
-    header[63] = snr_up_to(inp, &signal, f_isco(mtot)); // inspiral only
-    header[60] = effective_bandwidth(inp);
+    header[63] = snr_up_to(0, inp, &signal, f_isco(mtot)); // inspiral only
+    header[60] = effective_bandwidth(0, inp);
     header[61] = orf.len() as f64;
     header[62] = mf_series.len() as f64;
+    for (k, det) in [(64, 2), (65, 3)] {
+        header[k] = detector_snr(det, inp, 1.4, 1.4, 100.0) * 100.0 / 8.0 / 2.26; // BNS range, Mpc
+    }
 
     LigoResult { header, asd, wave, sky_grid: net.5, orf, mf_series }
 }
 
 pub fn flatten_ligo(r: &LigoResult) -> Vec<f64> {
-    let mut out = Vec::with_capacity(64 + 8 * r.asd.len() + 3 * r.wave.len()
+    let mut out = Vec::with_capacity(68 + 10 * r.asd.len() + 3 * r.wave.len()
         + r.sky_grid.len());
     out.extend_from_slice(&r.header);
     for row in &r.asd {
@@ -495,9 +557,8 @@ pub fn flatten_ligo(r: &LigoResult) -> Vec<f64> {
 }
 
 /// Detectors: (lat, lon, X-arm azimuth in degrees counter-clockwise from
-/// EAST, the LALSuite/bilby convention; the Y arm is 90 deg further). All
-/// detectors are given the same sensitivity curve (documented
-/// simplification — Virgo/KAGRA differ in reality).
+/// EAST, the LALSuite/bilby convention; the Y arm is 90 deg further).
+/// Hanford, Livingston and LIGO-India share the adjustable noise model.
 const DETECTORS: [(f64, f64, f64); 5] = [
     (46.45, -119.41, 126.0),  // H1 Hanford
     (30.56, -90.77, 197.7),   // L1 Livingston
@@ -599,14 +660,22 @@ fn antenna_factor(d: &[[f64; 3]; 3], src_lat: f64, src_lon: f64,
 }
 
 /// Returns (ndet, network SNR, 90% area deg^2, per-det SNR,
-/// delays ms, sky grid 72x36 network factor).
-fn network_stats(inp: &LigoInput, snr_opt: f64, sigma_f: f64)
-    -> (f64, f64, f64, [f64; 5], [f64; 5], Vec<f64>)
+/// delays ms, sky grid 72x36 of network SNR, response factor of each
+/// detector in the network).
+#[allow(clippy::type_complexity)]
+fn network_stats(inp: &LigoInput)
+    -> (f64, f64, f64, [f64; 5], [f64; 5], Vec<f64>, [f64; 5])
 {
     let ndet = (inp.network.round().clamp(0.0, 4.0) as usize) + 1;
     let n = unit_latlon(inp.src_lat, inp.src_lon);
     let r_earth = R_EARTH;
     let tensors: Vec<_> = (0..5).map(detector_tensor).collect();
+    // Each detector's best-case SNR and bandwidth in its own noise.
+    let snr_opt: [f64; 5] = std::array::from_fn(|i|
+        if i < ndet { detector_snr(i, inp, inp.m1, inp.m2, inp.distance_mpc) } else { 0.0 });
+    let sigma_f: [f64; 5] = std::array::from_fn(|i|
+        if i < ndet { effective_bandwidth(i, inp) } else { 0.0 });
+    let mut factors = [0.0; 5];
     let mut snrs = [0.0; 5];
     let mut delays = [0.0; 5];
     let mut net2 = 0.0;
@@ -616,8 +685,9 @@ fn network_stats(inp: &LigoInput, snr_opt: f64, sigma_f: f64)
         delays[i] = -(r[0] * n[0] + r[1] * n[1] + r[2] * n[2])
             * r_earth / C * 1000.0;
         if i < ndet {
-            snrs[i] = snr_opt * antenna_factor(
+            factors[i] = antenna_factor(
                 &tensors[i], inp.src_lat, inp.src_lon, inp.psi_deg, inp.iota_deg);
+            snrs[i] = snr_opt[i] * factors[i];
             net2 += snrs[i] * snrs[i];
         }
     }
@@ -637,7 +707,7 @@ fn network_stats(inp: &LigoInput, snr_opt: f64, sigma_f: f64)
         if snrs[i] < 1.0 { continue; }
         let (dlat, dlon, _) = DETECTORS[i];
         let r = unit_latlon(dlat, dlon);
-        let sig_t = 1.0 / (2.0 * PI * snrs[i] * sigma_f);
+        let sig_t = 1.0 / (2.0 * PI * snrs[i] * sigma_f[i]);
         // d(delay)/d(theta) components, seconds per radian.
         let dt = [-(r[0] * e1[0] + r[1] * e1[1] + r[2] * e1[2]) * r_earth / C,
                   -(r[0] * e2[0] + r[1] * e2[1] + r[2] * e2[2]) * r_earth / C];
@@ -660,7 +730,7 @@ fn network_stats(inp: &LigoInput, snr_opt: f64, sigma_f: f64)
         let sr = 2.0 * PI * 10f64.ln() / det_g.sqrt();
         (sr * (180.0 / PI).powi(2)).min(41253.0)
     } else { 41253.0 };
-    // Sky grid of network response factor (for the map).
+    // Network SNR of this binary from every direction (for the map).
     let mut grid = Vec::with_capacity(72 * 36);
     for iy in 0..36 {
         let lat = 90.0 - (iy as f64 + 0.5) * 5.0;
@@ -668,13 +738,14 @@ fn network_stats(inp: &LigoInput, snr_opt: f64, sigma_f: f64)
             let lon = -180.0 + (ix as f64 + 0.5) * 5.0;
             let mut s2 = 0.0;
             for i in 0..ndet {
-                let f = antenna_factor(&tensors[i], lat, lon, inp.psi_deg, inp.iota_deg);
+                let f = snr_opt[i]
+                    * antenna_factor(&tensors[i], lat, lon, inp.psi_deg, inp.iota_deg);
                 s2 += f * f;
             }
             grid.push(s2.sqrt());
         }
     }
-    (ndet as f64, net2.sqrt(), area_deg2, snrs, delays, grid)
+    (ndet as f64, net2.sqrt(), area_deg2, snrs, delays, grid, factors)
 }
 
 pub fn validate_ligo() -> Vec<(String, f64, f64, bool)> {

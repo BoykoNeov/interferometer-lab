@@ -104,6 +104,7 @@ fn handle(mut stream: std::net::TcpStream) {
             squeeze_mode: g("sqmode", d.squeeze_mode),
             squeeze_loss_pct: g("sqloss", d.squeeze_loss_pct),
             network: g("net", d.network),
+            vk_early: g("vk", d.vk_early),
             src_lat: g("srclat", d.src_lat),
             src_lon: g("srclon", d.src_lon),
             psi_deg: g("psi", d.psi_deg),
