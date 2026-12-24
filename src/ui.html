@@ -881,7 +881,7 @@ add({ id:"ligo", store:"L", fn:"interf_ligo", tab:"LIGO", group:"Gravitational w
   ],true]],
   controls:[
     {group:"Detector", open:true},
-    {key:"arm", label:"Arm length", min:-.3, max:1.6, step:.01, val:Math.log10(4), fmt:v => fmt(p10(v),1)+" km"},
+    {key:"arm", label:"Arm length", min:-.3, max:Math.log10(40), step:.01, val:Math.log10(4), fmt:v => fmt(p10(v),1)+" km"},
     {key:"power", label:"Laser power", min:.7, max:2.7, step:.01, val:Math.log10(125), fmt:v => fmt(p10(v),0)+" W", help:"More power lowers shot noise and raises radiation pressure."},
     {key:"mass", label:"Mirror mass", min:10, max:200, step:1, val:40, fmt:uni("kg")},
     {key:"temp", label:"Mirror temperature", min:10, max:300, step:1, val:293, fmt:uni("K")},

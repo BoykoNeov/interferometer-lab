@@ -1,3 +1,4 @@
 target/
 web/
 *.exe
+node_modules/

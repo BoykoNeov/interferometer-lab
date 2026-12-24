@@ -292,5 +292,5 @@ arm-length scaling.
 Each test pins an error that v0.25 made: image noise against the measured
 rms, unbiased α and beam steepening, feathered halo flux, mosaic self-cal,
 bounded facet CLEAN, A-projection leaving the ionosphere alone, waveform
-aliasing, matched-filter noise, FRB scattering, LISA overflow for light
+aliasing, matched-filter noise, FRB scattering and its overflow at high DM, LISA overflow for light
 binaries, and the Faraday plot against the reported RM.

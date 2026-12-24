@@ -23,10 +23,13 @@ build-windows.bat     :: interf.exe + interf-gui.exe
 ```sh
 ./build-wasm.sh       # index.html with embedded WASM
 cargo test --release  # anchors and regression tests
+node tests/browser.js # opens index.html and tries every experiment
 ```
 
 Requires Rust (https://rustup.rs) once; no crates are downloaded. The web
 build also needs `rustup target add wasm32-unknown-unknown` and Python 3.
+The browser test needs Node with Playwright
+(`npm install --no-save playwright && npx playwright install chromium`).
 The interface lives in `src/ui.html`; `index.html` is generated from it.
 
 ## Try this

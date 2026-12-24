@@ -134,6 +134,21 @@ fn scattering_delays_and_broadens() {
     assert!((delay - 3.0).abs() < 0.4, "centroid moved {delay} ms for tau = 3 ms");
 }
 
+/// A long sweep smears each channel far more than it is scattered. The
+/// scattering tail used to overflow there and turn the pulse into NaN.
+#[test]
+fn frb_profile_is_finite_at_high_dm() {
+    for dm in [50.0, 2000.0, 3000.0] {
+        for scatter_ms in [0.0, 0.1, 1.0, 10.0] {
+            for freq_ghz in [0.4, 1.4, 4.0] {
+                let r = simulate_frb(&FrbInput { dm, scatter_ms, freq_ghz, ..Default::default() });
+                assert!(r.waterfall.iter().chain(&r.profile).all(|v| v.is_finite()),
+                    "DM {dm}, scattering {scatter_ms} ms, {freq_ghz} GHz");
+            }
+        }
+    }
+}
+
 /// Every light-to-heavy binary gives a finite SNR (the confusion fit used
 /// to overflow above the band and return NaN), growing with mass here.
 #[test]

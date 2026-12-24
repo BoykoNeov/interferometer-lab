@@ -30,19 +30,32 @@ fn scattered_cdf(t: f64, sigma: f64, tau: f64) -> f64 {
     let gauss = normal_cdf(t / sigma);
     if tau < 0.05 * sigma { return gauss; }
     let r = sigma / tau;
-    gauss - (0.5 * r * r - t / tau).exp() * normal_cdf(t / sigma - r)
+    let x = t / sigma - r;
+    // For x < 0 the exponential can overflow while the CDF underflows.
+    // Their exponents add up to -(t / sigma)^2 / 2, so combine them first.
+    let tail = if x < 0.0 {
+        normal_tail(-x, -0.5 * (t / sigma).powi(2))
+    } else {
+        (0.5 * r * r - t / tau).exp() * normal_cdf(x)
+    };
+    gauss - tail
 }
 
-/// Standard normal CDF, relative error ~1e-7 in both tails
-/// (Numerical Recipes erfc).
+/// Standard normal CDF, relative error ~1e-7 in both tails.
 pub(crate) fn normal_cdf(x: f64) -> f64 {
-    let z = x.abs() / std::f64::consts::SQRT_2;
+    let tail = normal_tail(x.abs(), -0.5 * x * x);
+    if x < 0.0 { tail } else { 1.0 - tail }
+}
+
+/// Upper normal tail beyond x >= 0 (Numerical Recipes erfc), with its
+/// factor exp(-x^2 / 2) replaced by exp(exponent).
+fn normal_tail(x: f64, exponent: f64) -> f64 {
+    let z = x / std::f64::consts::SQRT_2;
     let t = 1.0 / (1.0 + 0.5 * z);
     let poly = [0.17087277, -0.82215223, 1.48851587, -1.13520398, 0.27886807,
         -0.18628806, 0.09678418, 0.37409196, 1.00002368, -1.26551223]
         .iter().fold(0.0, |acc, c| acc * t + c);
-    let tail = 0.5 * t * (-z * z + poly).exp();
-    if x < 0.0 { tail } else { 1.0 - tail }
+    0.5 * t * (exponent + poly).exp()
 }
 
 pub fn simulate_frb(inp: &FrbInput) -> FrbResult {
